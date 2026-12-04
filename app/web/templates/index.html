@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Business Transaction Resolution Agent · v1.0</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-2: #162032;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+      --purple: #a78bfa;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    header h1 { margin: 0; font-size: 18px; font-weight: 700; }
+    header .sub { color: var(--muted); font-size: 12px; }
+    .pill {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: #0ea5e922;
+      color: var(--accent);
+      border: 1px solid #38bdf844;
+    }
+    .pill.ok { background: #22c55e22; color: var(--ok); border-color: #22c55e55; }
+    .pill.warn { background: #f59e0b22; color: var(--warn); border-color: #f59e0b55; }
+    .pill.err { background: #ef444422; color: var(--err); border-color: #ef444455; }
+    .pill.purple { background: #a78bfa22; color: var(--purple); border-color: #a78bfa55; }
+
+    .container { max-width: 1400px; margin: 0 auto; padding: 18px 22px; }
+    .demo-bar {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 16px;
+      margin-bottom: 16px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .demo-bar span { font-size: 12px; color: var(--muted); font-weight: 600; margin-right: 4px; }
+    button {
+      background: #2563eb;
+      color: #fff;
+      border: none;
+      border-radius: 7px;
+      padding: 7px 12px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity .15s;
+    }
+    button:hover { opacity: 0.9; }
+    button.secondary { background: #334155; color: var(--text); }
+    button.ok { background: #16a34a; }
+    button.warn { background: #d97706; }
+    button.err { background: #dc2626; }
+
+    .grid {
+      display: grid;
+      grid-template-columns: 390px 1fr;
+      gap: 16px;
+      align-items: start;
+    }
+    @media (max-width: 980px) { .grid { grid-template-columns: 1fr; } }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 15px;
+      margin-bottom: 14px;
+    }
+    .card h2 {
+      margin: 0 0 10px 0;
+      font-size: 14px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--accent);
+    }
+    label { display: block; font-size: 12px; color: var(--muted); margin-top: 8px; margin-bottom: 4px; }
+    input, select, textarea {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 8px 10px;
+      font-size: 13px;
+      font-family: inherit;
+    }
+    textarea { min-height: 76px; resize: vertical; }
+
+    .dispute-item {
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      border-radius: 8px;
+      padding: 10px;
+      margin-bottom: 8px;
+      cursor: pointer;
+    }
+    .dispute-item.active { border-color: var(--accent); background: #0ea5e915; }
+    .dispute-item .row { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .dispute-item .title { font-weight: 700; font-size: 13px; }
+    .dispute-item .meta { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .kpi {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+    }
+    .kpi .k { font-size: 11px; color: var(--muted); }
+    .kpi .v { font-size: 17px; font-weight: 700; margin-top: 2px; }
+
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    @media (max-width: 760px) { .two-col { grid-template-columns: 1fr; } }
+
+    .msg-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 13px;
+      white-space: pre-wrap;
+    }
+    .log-entry {
+      border-left: 3px solid var(--accent);
+      padding: 6px 10px;
+      margin-bottom: 8px;
+      background: var(--bg);
+      border-radius: 0 6px 6px 0;
+      font-size: 12px;
+    }
+    .log-entry pre {
+      margin: 4px 0 0 0;
+      font-size: 11px;
+      color: var(--muted);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+    .tab-btn { background: var(--panel); border: 1px solid var(--border); color: var(--muted); }
+    .tab-btn.active { background: var(--accent); color: #0f172a; border-color: var(--accent); }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Business Transaction Resolution Agent <span class="pill">v1.0 MVP</span></h1>
+      <div class="sub">Two-Sided Multilingual (Tamil &amp; English) Dispute Investigation · LangGraph + Local Open-Source AI</div>
+    </div>
+    <div id="health-badges" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+      <span class="pill" id="llm-badge">Checking local AI...</span>
+      <button class="secondary" onclick="resetDemo()">Reset Demo Data</button>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="demo-bar">
+      <span>1-Click Hackathon Scenarios:</span>
+      <button onclick="runDemo(1)">Case 1: Tamil Voice Shortage</button>
+      <button onclick="runDemo(2)">Case 2: Misspelled Product (WhatsApp)</button>
+      <button onclick="runDemo(3)">Case 3: Duplicate UPI Payment</button>
+      <button class="warn" onclick="runDemo(4)">Case 4: Unreadable Receipt</button>
+      <button class="secondary" onclick="runDemo(5)">Case 5: Supplier Disputes Claim</button>
+    </div>
+
+    <div class="tabs">
+      <button class="tab-btn active" id="tab-workspace-btn" onclick="switchTab('workspace')">Investigation Workspace</button>
+      <button class="tab-btn" id="tab-ledger-btn" onclick="switchTab('ledger')">Simulated SMB Ledger</button>
+    </div>
+
+    <div id="tab-workspace" class="grid">
+      <div>
+        <div class="card">
+          <h2>Smart Intake (Multimodal)</h2>
+          <form id="submit-form" onsubmit="submitNewDispute(event)">
+            <label>Party Role</label>
+            <select id="submitted_by">
+              <option value="buyer">Buyer (Complaint / Receipt)</option>
+              <option value="supplier">Supplier (Delivery Proof / Counter-Claim)</option>
+            </select>
+
+            <label>Input Format</label>
+            <select id="input_format">
+              <option value="text">WhatsApp Text (English / Tamil / Tanglish)</option>
+              <option value="image">Delivery Receipt / Damage Photo (OCR)</option>
+              <option value="pdf">Invoice / PO Document (PDF)</option>
+              <option value="audio">Voice Note (WAV / MP3 / OGG)</option>
+            </select>
+
+            <label>Message / Description</label>
+            <textarea id="raw_input" placeholder="e.g. Sri Stores: INV-1024 Maggi 10 ordered but only 8 delivered. Or Tamil: மேகி 2 பாக்ஸ் குறைவு..."></textarea>
+
+            <label>Attachment (Optional for Image / PDF / Audio)</label>
+            <input type="file" id="file_input" />
+
+            <div style="margin-top:12px; display:flex; gap:8px;">
+              <button type="submit" style="flex:1;">Run LangGraph Investigation</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <h2>Active Disputes (<span id="dispute-count">0</span>)</h2>
+          <div id="dispute-list"></div>
+        </div>
+      </div>
+
+      <div id="detail-pane">
+        <div class="card">
+          <h2>Investigation &amp; Resolution Detail</h2>
+          <p style="color:var(--muted); font-size:13px;">
+            Run one of the 5 hackathon scenarios above or submit a custom complaint on the left to inspect LangGraph investigation steps, confidence scores, business rules, and human approval gates.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <div id="tab-ledger" style="display:none;">
+      <div class="card">
+        <h2>Simulated Business Environment (SQLite)</h2>
+        <div id="ledger-content" style="color:var(--muted); font-size:13px;">Loading ledger...</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let selectedId = null;
+
+    function statusPill(status) {
+      const cls = status === 'RESOLVED' ? 'ok'
+        : (status === 'AWAITING_CLARIFICATION' || status === 'AWAITING_APPROVAL') ? 'warn'
+        : (status === 'ESCALATED' || status === 'REJECTED' || status === 'ON_HOLD') ? 'err'
+        : 'purple';
+      return `<span class="pill ${cls}">${status}</span>`;
+    }
+
+    async function loadHealth() {
+      const res = await fetch('/api/health');
+      const data = await res.json();
+      document.getElementById('llm-badge').textContent = `LLM: ${data.llm_mode} · OCR: ${data.ocr_engine}`;
+    }
+
+    async function loadDisputes(selectFirst = false) {
+      const res = await fetch('/api/disputes');
+      const data = await res.json();
+      const list = data.disputes || [];
+      document.getElementById('dispute-count').textContent = list.length;
+      const container = document.getElementById('dispute-list');
+      if (!list.length) {
+        container.innerHTML = '<div style="color:var(--muted); font-size:12.5px;">No disputes yet. Try a scenario button above.</div>';
+        return;
+      }
+      if (!selectedId || selectFirst) selectedId = list[0].id;
+      container.innerHTML = list.map(d => `
+        <div class="dispute-item ${d.id === selectedId ? 'active' : ''}" onclick="selectDispute('${d.id}')">
+          <div class="row">
+            <span class="title">${d.id} · ${d.invoice_number || 'Unlinked'}</span>
+            ${statusPill(d.status)}
+          </div>
+          <div class="meta">${d.category} · Lang: ${d.language.toUpperCase()} · Match: ${(d.match_confidence * 100).toFixed(0)}%</div>
+        </div>
+      `).join('');
+
+      const active = list.find(d => d.id === selectedId) || list[0];
+      if (active) renderDetail(active);
+    }
+
+    async function selectDispute(id) {
+      selectedId = id;
+      await loadDisputes(false);
+    }
+
+    function renderDetail(d) {
+      const f = d.findings || {};
+      const r = d.rule_evaluation || {};
+      const p = d.proposed_resolution || {};
+      const pendingAction = (d.actions || []).find(a => a.approval_status === 'pending');
+
+      document.getElementById('detail-pane').innerHTML = `
+        <div class="card">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+            <div>
+              <h2 style="margin:0;">${d.id} · ${(d.category || 'unknown').replaceAll('_', ' ').toUpperCase()}</h2>
+              <div style="font-size:12px; color:var(--muted);">
+                PO: ${d.po_number || 'N/A'} | Invoice: ${d.invoice_number || 'N/A'} | SKU: ${d.product_sku || 'N/A'} | Language: ${d.language.toUpperCase()}
+              </div>
+            </div>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <span class="pill">Match Confidence: ${(d.match_confidence * 100).toFixed(0)}%</span>
+              ${statusPill(d.status)}
+              <span class="pill purple">Verify: ${d.verification_status}</span>
+            </div>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="kpi"><div class="k">Ordered Qty</div><div class="v">${f.ordered_qty ?? '-'}</div></div>
+            <div class="kpi"><div class="k">Invoiced Qty</div><div class="v">${f.invoiced_qty ?? '-'}</div></div>
+            <div class="kpi"><div class="k">Delivered Qty</div><div class="v">${f.delivered_qty ?? '-'}</div></div>
+            <div class="kpi"><div class="k">Paid (INR)</div><div class="v">${f.paid_total_inr != null ? '₹' + f.paid_total_inr : '-'}</div></div>
+            <div class="kpi"><div class="k">Financial Impact</div><div class="v" style="color:var(--warn);">₹${f.financial_impact_inr ?? 0}</div></div>
+          </div>
+
+          <div style="margin-bottom:12px;">
+            <strong style="font-size:12px; color:var(--muted);">INVESTIGATION SUMMARY</strong>
+            <div class="msg-box" style="margin-top:4px;">${(f.summary_points || [d.summary]).join('\n')}</div>
+          </div>
+
+          <div class="two-col" style="margin-bottom:12px;">
+            <div>
+              <strong style="font-size:12px; color:var(--muted);">BUYER MESSAGE</strong>
+              <div class="msg-box" style="margin-top:4px;">${d.buyer_message || d.clarification_question || '—'}</div>
+            </div>
+            <div>
+              <strong style="font-size:12px; color:var(--muted);">SUPPLIER MESSAGE</strong>
+              <div class="msg-box" style="margin-top:4px;">${d.supplier_message || '—'}</div>
+            </div>
+          </div>
+
+          <div style="margin-bottom:12px;">
+            <strong style="font-size:12px; color:var(--muted);">BUSINESS RULES &amp; AGREEMENT (${r.agreement_id || 'N/A'})</strong>
+            <div class="msg-box" style="margin-top:4px;">Holds: ${(r.holds || []).join('; ') || 'None'}\nViolations: ${(r.violations || []).join('; ') || 'None'}\nNotes: ${r.notes || '—'}</div>
+          </div>
+
+          ${pendingAction ? `
+            <div style="background:#f59e0b15; border:1px solid #f59e0b66; border-radius:8px; padding:12px; margin-bottom:12px;">
+              <strong style="font-size:13px; color:var(--warn);">Human Approval Gate Required: ${pendingAction.action_type} (₹${pendingAction.amount_inr})</strong>
+              <div style="font-size:12px; margin:4px 0 10px 0;">${p.summary || ''}</div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                ${pendingAction.action_type === 'credit_note' ? `
+                  <button class="ok" onclick="approveDispute('${d.id}', 'approve', 'credit_note')">Approve Credit Note (₹${pendingAction.amount_inr})</button>
+                  <button onclick="approveDispute('${d.id}', 'approve', 'replacement_order')">Approve Replacement Order (${f.shortage_qty || 0} units)</button>
+                ` : `
+                  <button class="ok" onclick="approveDispute('${d.id}', 'approve')">Approve ${pendingAction.action_type.replaceAll('_', ' ')}</button>
+                `}
+                <button class="err" onclick="approveDispute('${d.id}', 'reject')">Reject &amp; Block</button>
+              </div>
+            </div>
+          ` : ''}
+
+          ${(d.actions || []).length ? `
+            <div style="margin-bottom:12px;">
+              <strong style="font-size:12px; color:var(--muted);">RESOLUTION ACTIONS &amp; MOCK API REFS</strong>
+              <div style="margin-top:4px;">
+                ${d.actions.map(a => `
+                  <div class="log-entry">
+                    <strong>${a.action_type}</strong> · Approval: <b>${a.approval_status}</b> · Execution: <b>${a.execution_status}</b> · Ref: <b>${a.external_ref || 'Pending'}</b>
+                    <pre>${JSON.stringify(a.result || {}, null, 2)}</pre>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+        </div>
+
+        <div class="card">
+          <h2>Two-Sided Follow-Up / Supplier Counter-Evidence / Clarification</h2>
+          <form onsubmit="submitFollowup(event, '${d.id}')">
+            <div class="two-col">
+              <div>
+                <label>Submitting Side</label>
+                <select id="fu_role">
+                  <option value="supplier">Supplier (Dispute / Counter-Evidence)</option>
+                  <option value="buyer">Buyer (Clarification / Clearer Receipt)</option>
+                </select>
+              </div>
+              <div>
+                <label>Format</label>
+                <select id="fu_format">
+                  <option value="text">Text Message</option>
+                  <option value="image">Image (OCR)</option>
+                  <option value="pdf">PDF Document</option>
+                </select>
+              </div>
+            </div>
+            <label>Counter-Evidence / Clarification Text</label>
+            <textarea id="fu_text" placeholder="e.g. ABC Distributors: For INV-1024 we delivered all 10 boxes with signed receipt."></textarea>
+            <label>Attachment (Optional)</label>
+            <input type="file" id="fu_file" />
+            <div style="margin-top:10px;"><button type="submit">Submit Follow-Up &amp; Re-Investigate</button></div>
+          </form>
+        </div>
+
+        <div class="card">
+          <h2>Evidence &amp; LangGraph Audit Trail</h2>
+          <div class="two-col">
+            <div>
+              <strong style="font-size:12px; color:var(--muted);">EVIDENCE ITEMS (${(d.evidence || []).length})</strong>
+              ${(d.evidence || []).map(e => `
+                <div class="log-entry" style="margin-top:6px;">
+                  <b>${e.submitted_by.toUpperCase()}</b> (${e.input_format}, readability ${(e.readability_score * 100).toFixed(0)}%)
+                  <pre>${e.extracted_text || '(empty)'}</pre>
+                </div>
+              `).join('')}
+            </div>
+            <div>
+              <strong style="font-size:12px; color:var(--muted);">AUDIT LOG (${(d.audit_logs || []).length})</strong>
+              ${(d.audit_logs || []).map(l => `
+                <div class="log-entry" style="margin-top:6px;">
+                  <b>${l.step_name}</b> → ${l.decision} <span style="color:var(--muted)">(${l.actor})</span>
+                  <pre>${JSON.stringify(l.details, null, 2)}</pre>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    async function submitNewDispute(ev) {
+      ev.preventDefault();
+      const fd = new FormData();
+      fd.append('submitted_by', document.getElementById('submitted_by').value);
+      fd.append('input_format', document.getElementById('input_format').value);
+      fd.append('raw_input', document.getElementById('raw_input').value);
+      const file = document.getElementById('file_input').files[0];
+      if (file) fd.append('file', file);
+      const res = await fetch('/api/disputes/submit', { method: 'POST', body: fd });
+      const created = await res.json();
+      selectedId = created.id;
+      document.getElementById('raw_input').value = '';
+      document.getElementById('file_input').value = '';
+      await loadDisputes(false);
+    }
+
+    async function submitFollowup(ev, disputeId) {
+      ev.preventDefault();
+      const fd = new FormData();
+      fd.append('submitted_by', document.getElementById('fu_role').value);
+      fd.append('input_format', document.getElementById('fu_format').value);
+      fd.append('raw_input', document.getElementById('fu_text').value);
+      const file = document.getElementById('fu_file').files[0];
+      if (file) fd.append('file', file);
+      await fetch(`/api/disputes/${disputeId}/evidence`, { method: 'POST', body: fd });
+      await loadDisputes(false);
+    }
+
+    async function approveDispute(disputeId, decision, chosenAction = null) {
+      await fetch(`/api/disputes/${disputeId}/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision, approver_name: 'Ops Manager', chosen_action_type: chosenAction }),
+      });
+      await loadDisputes(false);
+    }
+
+    async function runDemo(num) {
+      const res = await fetch(`/api/demo/${num}`, { method: 'POST' });
+      const d = await res.json();
+      selectedId = d.id;
+      switchTab('workspace');
+      await loadDisputes(false);
+    }
+
+    async function resetDemo() {
+      await fetch('/api/reset', { method: 'POST' });
+      selectedId = null;
+      await loadDisputes(true);
+      await loadLedger();
+    }
+
+    async function loadLedger() {
+      const res = await fetch('/api/records');
+      const d = await res.json();
+      const tbl = (title, cols, rows) => `
+        <h3 style="margin:14px 0 6px 0; font-size:13px; color:var(--accent);">${title}</h3>
+        <table>
+          <thead><tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr></thead>
+          <tbody>${rows.map(r => `<tr>${cols.map(c => `<td>${typeof r[c] === 'object' ? JSON.stringify(r[c]) : (r[c] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody>
+        </table>
+      `;
+      document.getElementById('ledger-content').innerHTML =
+        tbl('Parties', ['id', 'name', 'role', 'preferred_language', 'city'], d.parties) +
+        tbl('Product Catalogue & Messy Aliases', ['sku', 'canonical_name', 'unit_price_inr', 'aliases'], d.products) +
+        tbl('Invoices', ['invoice_number', 'po_number', 'raw_product_name', 'invoiced_qty', 'total_amount_inr', 'status'], d.invoices) +
+        tbl('Delivery Records', ['delivery_id', 'invoice_number', 'raw_product_name', 'delivered_qty', 'condition', 'signed_by'], d.deliveries) +
+        tbl('Payments', ['payment_id', 'invoice_number', 'amount_inr', 'method', 'utr_reference', 'status'], d.payments);
+    }
+
+    function switchTab(tab) {
+      document.getElementById('tab-workspace').style.display = tab === 'workspace' ? 'grid' : 'none';
+      document.getElementById('tab-ledger').style.display = tab === 'ledger' ? 'block' : 'none';
+      document.getElementById('tab-workspace-btn').classList.toggle('active', tab === 'workspace');
+      document.getElementById('tab-ledger-btn').classList.toggle('active', tab === 'ledger');
+      if (tab === 'ledger') loadLedger();
+    }
+
+    loadHealth();
+    loadDisputes(true);
+  </script>
+</body>
+</html>

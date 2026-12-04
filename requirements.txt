@@ -1,0 +1,33 @@
+# Core Agent & Orchestration
+langchain>=1.0.0
+langchain-core>=1.0.0
+langchain-community>=0.4.0
+langchain-openai>=0.3.0
+langgraph>=1.0.0
+langgraph-checkpoint>=3.0.0
+
+# Database & Validation
+SQLAlchemy>=2.0.0
+pydantic>=2.0.0
+python-dotenv>=1.0.0
+
+# Local Open-Source SIE (OCR, PDF, Matching, Audio)
+rapidocr>=3.0.0
+onnxruntime>=1.18.0
+opencv-python>=4.9.0
+pillow>=10.0.0
+PyMuPDF>=1.24.0
+pypdf>=5.0.0
+reportlab>=4.0.0
+RapidFuzz>=3.0.0
+scikit-learn>=1.5.0
+langdetect>=1.0.9
+SpeechRecognition>=3.10.0
+
+# Optional local Whisper for offline Tamil/English audio transcription:
+# faster-whisper>=1.0.0
+
+# Web API & UI
+Flask>=3.0.0
+flask-cors>=4.0.0
+pytest>=8.0.0

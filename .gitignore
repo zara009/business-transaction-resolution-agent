@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Environment & Local Database / Uploads
+.env
+data/*.db
+data/*.sqlite*
+data/uploads/*
+!data/uploads/.gitkeep
+
+# Generated temporary artifacts
+*.tmp.png
+.DS_Store
+Thumbs.db
