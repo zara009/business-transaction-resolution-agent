@@ -1,4 +1,4 @@
-"""SQLAlchemy ORM models for simulated SMB transaction and dispute data."""
+"""SQLAlchemy ORM models for Shopkeeper, Multi-Role Vendors, WhatsApp Chat, and Disputes (SQLite)."""
 
 from __future__ import annotations
 
@@ -26,18 +26,72 @@ class Base(DeclarativeBase):
     pass
 
 
-class Party(Base):
-    """Buyer, Supplier, or Distributor profile."""
+class ShopProfile(Base):
+    """Shopkeeper business profile entered by the user."""
 
-    __tablename__ = "parties"
+    __tablename__ = "shop_profile"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    shop_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    owner_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    phone: Mapped[str] = mapped_column(String(32), nullable=False)
+    preferred_language: Mapped[str] = mapped_column(String(16), default="ta")  # ta | en
+    city: Mapped[str] = mapped_column(String(64), default="Chennai")
+    gstin: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+
+
+class Vendor(Base):
+    """Vendor / supplier / distributor profile entered by the shopkeeper."""
+
+    __tablename__ = "vendors"
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     name: Mapped[str] = mapped_column(String(128), nullable=False)
-    role: Mapped[str] = mapped_column(String(32), nullable=False)  # buyer | supplier | distributor
-    phone: Mapped[str] = mapped_column(String(32), nullable=False)
-    preferred_language: Mapped[str] = mapped_column(String(16), default="en")  # en | ta
+    category: Mapped[str] = mapped_column(String(64), default="FMCG")
     city: Mapped[str] = mapped_column(String(64), default="Chennai")
     gstin: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    default_language: Mapped[str] = mapped_column(String(16), default="en")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    contacts: Mapped[list["VendorContact"]] = relationship(
+        back_populates="vendor", cascade="all, delete-orphan"
+    )
+
+
+class VendorContact(Base):
+    """Multiple role-based contacts under each vendor (sales, supply, accounts, dispatch, owner)."""
+
+    __tablename__ = "vendor_contacts"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    vendor_id: Mapped[str] = mapped_column(ForeignKey("vendors.id"), nullable=False)
+    contact_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    role: Mapped[str] = mapped_column(String(32), nullable=False)  # sales | supply | accounts | dispatch | owner
+    phone: Mapped[str] = mapped_column(String(32), nullable=False)
+    preferred_language: Mapped[str] = mapped_column(String(16), default="en")
+    handles_categories: Mapped[list] = mapped_column(JSON, default=list)
+    is_primary: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    vendor: Mapped["Vendor"] = relationship(back_populates="contacts")
+
+
+class ChatMessage(Base):
+    """WhatsApp-style message thread per vendor/contact for the shopkeeper demo."""
+
+    __tablename__ = "chat_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    vendor_id: Mapped[str] = mapped_column(ForeignKey("vendors.id"), nullable=False)
+    contact_id: Mapped[Optional[str]] = mapped_column(ForeignKey("vendor_contacts.id"), nullable=True)
+    dispute_id: Mapped[Optional[str]] = mapped_column(ForeignKey("disputes.id"), nullable=True)
+    sender_type: Mapped[str] = mapped_column(String(32), nullable=False)  # shopkeeper | vendor_contact | agent
+    message_type: Mapped[str] = mapped_column(String(32), default="text")  # text | audio | image | pdf | resolution_card
+    body: Mapped[str] = mapped_column(Text, default="")
+    attachment_path: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+    language: Mapped[str] = mapped_column(String(16), default="en")
+    sie_guard_status: Mapped[str] = mapped_column(String(32), default="n/a")  # passed | blocked | n/a
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class Product(Base):
@@ -49,15 +103,16 @@ class Product(Base):
     canonical_name: Mapped[str] = mapped_column(String(128), nullable=False)
     unit_name: Mapped[str] = mapped_column(String(32), default="box")
     unit_price_inr: Mapped[float] = mapped_column(Float, nullable=False)
-    aliases: Mapped[list] = mapped_column(JSON, default=list)  # English, abbreviations, Tamil names
+    aliases: Mapped[list] = mapped_column(JSON, default=list)
 
 
 class PurchaseOrder(Base):
     __tablename__ = "purchase_orders"
 
     po_number: Mapped[str] = mapped_column(String(32), primary_key=True)
-    buyer_id: Mapped[str] = mapped_column(ForeignKey("parties.id"), nullable=False)
-    supplier_id: Mapped[str] = mapped_column(ForeignKey("parties.id"), nullable=False)
+    shop_id: Mapped[str] = mapped_column(ForeignKey("shop_profile.id"), nullable=False)
+    vendor_id: Mapped[str] = mapped_column(ForeignKey("vendors.id"), nullable=False)
+    contact_id: Mapped[Optional[str]] = mapped_column(ForeignKey("vendor_contacts.id"), nullable=True)
     product_sku: Mapped[str] = mapped_column(ForeignKey("products.sku"), nullable=False)
     raw_product_name: Mapped[str] = mapped_column(String(128), nullable=False)
     ordered_qty: Mapped[float] = mapped_column(Float, nullable=False)
@@ -73,8 +128,9 @@ class Invoice(Base):
 
     invoice_number: Mapped[str] = mapped_column(String(32), primary_key=True)
     po_number: Mapped[Optional[str]] = mapped_column(ForeignKey("purchase_orders.po_number"), nullable=True)
-    buyer_id: Mapped[str] = mapped_column(ForeignKey("parties.id"), nullable=False)
-    supplier_id: Mapped[str] = mapped_column(ForeignKey("parties.id"), nullable=False)
+    shop_id: Mapped[str] = mapped_column(ForeignKey("shop_profile.id"), nullable=False)
+    vendor_id: Mapped[str] = mapped_column(ForeignKey("vendors.id"), nullable=False)
+    contact_id: Mapped[Optional[str]] = mapped_column(ForeignKey("vendor_contacts.id"), nullable=True)
     product_sku: Mapped[str] = mapped_column(ForeignKey("products.sku"), nullable=False)
     raw_product_name: Mapped[str] = mapped_column(String(128), nullable=False)
     invoiced_qty: Mapped[float] = mapped_column(Float, nullable=False)
@@ -91,6 +147,8 @@ class DeliveryRecord(Base):
     delivery_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     invoice_number: Mapped[Optional[str]] = mapped_column(ForeignKey("invoices.invoice_number"), nullable=True)
     po_number: Mapped[Optional[str]] = mapped_column(ForeignKey("purchase_orders.po_number"), nullable=True)
+    vendor_id: Mapped[str] = mapped_column(ForeignKey("vendors.id"), nullable=False)
+    contact_id: Mapped[Optional[str]] = mapped_column(ForeignKey("vendor_contacts.id"), nullable=True)
     product_sku: Mapped[str] = mapped_column(ForeignKey("products.sku"), nullable=False)
     raw_product_name: Mapped[str] = mapped_column(String(128), nullable=False)
     delivered_qty: Mapped[float] = mapped_column(Float, nullable=False)
@@ -106,8 +164,8 @@ class PaymentTransaction(Base):
 
     payment_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     invoice_number: Mapped[Optional[str]] = mapped_column(ForeignKey("invoices.invoice_number"), nullable=True)
-    buyer_id: Mapped[str] = mapped_column(ForeignKey("parties.id"), nullable=False)
-    supplier_id: Mapped[str] = mapped_column(ForeignKey("parties.id"), nullable=False)
+    shop_id: Mapped[str] = mapped_column(ForeignKey("shop_profile.id"), nullable=False)
+    vendor_id: Mapped[str] = mapped_column(ForeignKey("vendors.id"), nullable=False)
     amount_inr: Mapped[float] = mapped_column(Float, nullable=False)
     method: Mapped[str] = mapped_column(String(32), default="UPI")
     utr_reference: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -116,13 +174,13 @@ class PaymentTransaction(Base):
 
 
 class SupplierAgreement(Base):
-    """Business rules and SLA agreements governing a buyer-supplier relationship."""
+    """Business rules and SLA agreements per vendor entered by the shopkeeper."""
 
     __tablename__ = "supplier_agreements"
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
-    supplier_id: Mapped[str] = mapped_column(ForeignKey("parties.id"), nullable=False)
-    buyer_id: Mapped[Optional[str]] = mapped_column(ForeignKey("parties.id"), nullable=True)
+    vendor_id: Mapped[str] = mapped_column(ForeignKey("vendors.id"), nullable=False)
+    shop_id: Mapped[Optional[str]] = mapped_column(ForeignKey("shop_profile.id"), nullable=True)
     shortage_claim_window_hours: Mapped[int] = mapped_column(Integer, default=48)
     damage_photo_required: Mapped[bool] = mapped_column(Boolean, default=True)
     allow_replacement_or_credit_note: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -141,11 +199,12 @@ class Dispute(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     thread_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="OPEN")
-    # OPEN | AWAITING_CLARIFICATION | AWAITING_APPROVAL | ESCALATED | RESOLVED | REJECTED | ON_HOLD
     category: Mapped[str] = mapped_column(String(64), default="unknown")
     raised_by_role: Mapped[str] = mapped_column(String(32), default="buyer")  # buyer | supplier
-    raised_by_party_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
-    counterparty_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    shop_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    vendor_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    contact_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    assigned_role: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)  # sales | supply | accounts
     language: Mapped[str] = mapped_column(String(16), default="en")
 
     po_number: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
@@ -200,12 +259,11 @@ class ResolutionAction(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     dispute_id: Mapped[str] = mapped_column(ForeignKey("disputes.id"), nullable=False)
     action_type: Mapped[str] = mapped_column(String(64), nullable=False)
-    # credit_note | replacement_order | refund_hold | escalate_ops | request_clarification | whatsapp_notify
     amount_inr: Mapped[float] = mapped_column(Float, default=0.0)
     requires_approval: Mapped[bool] = mapped_column(Boolean, default=True)
-    approval_status: Mapped[str] = mapped_column(String(32), default="pending")  # pending | approved | rejected | auto
+    approval_status: Mapped[str] = mapped_column(String(32), default="pending")
     approved_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
-    execution_status: Mapped[str] = mapped_column(String(32), default="pending")  # pending | executed | blocked | failed
+    execution_status: Mapped[str] = mapped_column(String(32), default="pending")
     external_ref: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     payload: Mapped[dict] = mapped_column(JSON, default=dict)
     result: Mapped[dict] = mapped_column(JSON, default=dict)

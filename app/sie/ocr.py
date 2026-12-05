@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -15,11 +16,17 @@ _ocr_instance = None
 
 
 def _find_local_font() -> Optional[str]:
-    candidates = [
-        Path("C:/Windows/Fonts/arial.ttf"),
-        Path("C:/Windows/Fonts/calibri.ttf"),
-        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
-    ]
+    candidates: list[Path] = []
+    windir = os.environ.get("WINDIR") or os.environ.get("SystemRoot")
+    if windir:
+        fonts_dir = Path(windir) / "Fonts"
+        candidates.extend([fonts_dir / "arial.ttf", fonts_dir / "calibri.ttf"])
+    candidates.extend(
+        [
+            Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+            Path("/System/Library/Fonts/Helvetica.ttc"),
+        ]
+    )
     for p in candidates:
         if p.exists():
             return str(p)

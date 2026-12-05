@@ -1,4 +1,4 @@
-"""LangGraph node implementations for Smart Intake, Matching, Investigation, Rules, and Communication."""
+"""LangGraph node implementations for Smart Intake, Matching, Role Routing, Investigation, Rules, Guard & Communication."""
 
 from __future__ import annotations
 
@@ -10,13 +10,19 @@ from app.agent.rules import evaluate_business_rules
 from app.agent.state import AgentState
 from app.config import settings
 from app.db.database import get_session
-from app.db.models import Dispute, DisputeEvidence, Party, Product
+from app.db.models import Dispute, DisputeEvidence, Product, ShopProfile, Vendor, VendorContact
 from app.sie.audio import transcribe_audio
 from app.sie.extractor import extract_transaction_entities
 from app.sie.language import detect_language
-from app.sie.matcher import link_transaction_records, match_party, match_product
+from app.sie.matcher import (
+    link_transaction_records,
+    match_party,
+    match_product,
+    route_vendor_contact,
+)
 from app.sie.ocr import extract_text_from_image
 from app.sie.pdf_reader import extract_text_from_pdf
+from app.sie.sie_client import sie_client
 
 
 def _audit(state: AgentState, step: str, decision: str, details: dict[str, Any]) -> list[dict[str, Any]]:
@@ -96,18 +102,21 @@ def intake_node(state: AgentState) -> AgentState:
 
 
 def match_records_node(state: AgentState) -> AgentState:
-    """Transaction Intelligence: match messy product/party names and link PO/Invoice/Delivery/Payment."""
+    """Transaction Intelligence: match messy product/vendor names and link PO/Invoice/Delivery/Payment."""
     entities = state.get("entities") or {}
     dispute_id = state.get("dispute_id")
     submitted_by = state.get("submitted_by", "buyer")
+    explicit_vendor_id = state.get("vendor_id")
+    explicit_contact_id = state.get("contact_id")
 
     with get_session() as db:
-        # Check if this is a follow-up on an existing dispute
         existing_dispute = (
             db.query(Dispute).filter(Dispute.id == dispute_id).first() if dispute_id else None
         )
 
         party_match_obj = None
+        matched_vendor_id = explicit_vendor_id or (existing_dispute.vendor_id if existing_dispute else None)
+
         if entities.get("party_name"):
             pm = match_party(db, entities["party_name"], role_hint=submitted_by)
             if pm:
@@ -118,6 +127,13 @@ def match_records_node(state: AgentState) -> AgentState:
                     "preferred_language": pm.preferred_language,
                     "confidence": pm.confidence,
                 }
+                if pm.role == "supplier" and not matched_vendor_id:
+                    matched_vendor_id = pm.party_id
+
+        if not matched_vendor_id and entities.get("counterparty_name"):
+            cm = match_party(db, entities["counterparty_name"], role_hint="supplier")
+            if cm and cm.role == "supplier":
+                matched_vendor_id = cm.party_id
 
         product_match_obj = None
         if entities.get("product_raw"):
@@ -139,16 +155,13 @@ def match_records_node(state: AgentState) -> AgentState:
             if product_match_obj and product_match_obj["confidence"] >= settings.match_clarify_threshold
             else (existing_dispute.product_sku if existing_dispute else None)
         )
-        pid = party_match_obj["party_id"] if party_match_obj else (
-            existing_dispute.raised_by_party_id if existing_dispute else None
-        )
 
         linked = link_transaction_records(
             db,
             invoice_number=inv_num,
             po_number=po_num,
             utr_reference=entities.get("utr_reference"),
-            party_id=pid,
+            vendor_id=matched_vendor_id,
             product_sku=sku,
         )
 
@@ -157,13 +170,18 @@ def match_records_node(state: AgentState) -> AgentState:
         deliveries = linked["deliveries"]
         payments = linked["payments"]
 
-        # Serialize linked records for state
+        if inv and not matched_vendor_id:
+            matched_vendor_id = inv.vendor_id
+        elif po and not matched_vendor_id:
+            matched_vendor_id = po.vendor_id
+
         linked_dict: dict[str, Any] = {
             "po": (
                 {
                     "po_number": po.po_number,
-                    "buyer_id": po.buyer_id,
-                    "supplier_id": po.supplier_id,
+                    "shop_id": po.shop_id,
+                    "vendor_id": po.vendor_id,
+                    "contact_id": po.contact_id,
                     "product_sku": po.product_sku,
                     "raw_product_name": po.raw_product_name,
                     "ordered_qty": po.ordered_qty,
@@ -177,8 +195,9 @@ def match_records_node(state: AgentState) -> AgentState:
                 {
                     "invoice_number": inv.invoice_number,
                     "po_number": inv.po_number,
-                    "buyer_id": inv.buyer_id,
-                    "supplier_id": inv.supplier_id,
+                    "shop_id": inv.shop_id,
+                    "vendor_id": inv.vendor_id,
+                    "contact_id": inv.contact_id,
                     "product_sku": inv.product_sku,
                     "raw_product_name": inv.raw_product_name,
                     "invoiced_qty": inv.invoiced_qty,
@@ -192,6 +211,8 @@ def match_records_node(state: AgentState) -> AgentState:
             "deliveries": [
                 {
                     "delivery_id": d.delivery_id,
+                    "vendor_id": d.vendor_id,
+                    "contact_id": d.contact_id,
                     "product_sku": d.product_sku,
                     "raw_product_name": d.raw_product_name,
                     "delivered_qty": d.delivered_qty,
@@ -213,7 +234,6 @@ def match_records_node(state: AgentState) -> AgentState:
             ],
         }
 
-        # Populate product_match from linked invoice if input didn't name the product
         if not product_match_obj and inv:
             prod = db.query(Product).filter(Product.sku == inv.product_sku).first()
             if prod:
@@ -226,7 +246,6 @@ def match_records_node(state: AgentState) -> AgentState:
                     "method": "linked_invoice_sku",
                 }
 
-        # Overall match confidence
         conf_parts = []
         if product_match_obj:
             conf_parts.append(product_match_obj["confidence"])
@@ -236,10 +255,6 @@ def match_records_node(state: AgentState) -> AgentState:
             conf_parts.append(0.95)
         match_confidence = round(sum(conf_parts) / len(conf_parts), 3) if conf_parts else 0.0
 
-        # Check safety clarification gates:
-        # 1. Unreadable image/audio/PDF
-        # 2. Product match uncertain (< 0.50) when product was mentioned
-        # 3. No linked invoice/PO found at all
         needs_clarification = False
         clarification_question = ""
         lang = state.get("language", "en")
@@ -282,6 +297,31 @@ def match_records_node(state: AgentState) -> AgentState:
                     "Please share the Invoice number (e.g., INV-1024), PO number, or UPI UTR reference."
                 )
 
+        # Route to best vendor role contact (e.g. supply vs accounts)
+        route = route_vendor_contact(
+            db,
+            vendor_id=matched_vendor_id,
+            category=entities.get("claim_type", "quantity_mismatch"),
+            explicit_contact_id=explicit_contact_id,
+        )
+        routed_dict = (
+            {
+                "vendor_id": route.vendor_id,
+                "vendor_name": route.vendor_name,
+                "contact_id": route.contact_id,
+                "contact_name": route.contact_name,
+                "role": route.role,
+                "phone": route.phone,
+                "preferred_language": route.preferred_language,
+            }
+            if route
+            else None
+        )
+        shop_row = db.query(ShopProfile).first()
+        resolved_shop_id = (inv.shop_id if inv else None) or (po.shop_id if po else None) or (
+            shop_row.id if shop_row else "SHOP-SRI"
+        )
+
     events = _audit(
         state,
         "match_records",
@@ -290,12 +330,17 @@ def match_records_node(state: AgentState) -> AgentState:
             "match_confidence": match_confidence,
             "product_match": product_match_obj,
             "party_match": party_match_obj,
+            "routed_contact": routed_dict,
             "invoice_number": inv.invoice_number if linked.get("invoice") else None,
             "po_number": po.po_number if linked.get("po") else None,
         },
     )
 
     return {
+        "shop_id": resolved_shop_id,
+        "vendor_id": matched_vendor_id,
+        "contact_id": routed_dict["contact_id"] if routed_dict else explicit_contact_id,
+        "routed_contact": routed_dict,
         "party_match": party_match_obj,
         "product_match": product_match_obj,
         "match_confidence": match_confidence,
@@ -370,7 +415,6 @@ def investigate_node(state: AgentState) -> AgentState:
     delivered_qty_db = sum(d["delivered_qty"] for d in deliveries) if deliveries else None
     paid_total = sum(p["amount_inr"] for p in payments if p.get("status") != "refunded")
 
-    # Inspect prior evidence in DB for two-sided comparison (Scenario 5)
     prior_buyer_claims: list[dict] = []
     prior_supplier_claims: list[dict] = []
     has_image_evidence = state.get("input_format") == "image"
@@ -390,13 +434,11 @@ def investigate_node(state: AgentState) -> AgentState:
                 elif ev.submitted_by == "supplier":
                     prior_supplier_claims.append(ev.extracted_entities or {})
 
-    # Add current submission into perspective tracking
     if submitted_by == "buyer":
         prior_buyer_claims.append(entities)
     elif submitted_by == "supplier":
         prior_supplier_claims.append(entities)
 
-    # Determine buyer-asserted delivered qty vs supplier-asserted delivered qty
     buyer_delivered = None
     for c in prior_buyer_claims:
         if c.get("delivered_qty") is not None:
@@ -429,14 +471,12 @@ def investigate_node(state: AgentState) -> AgentState:
         else (buyer_delivered if buyer_delivered is not None else invoiced_qty)
     )
 
-    # Identify discrepancy category & compute numbers deterministically
     claim_hint = entities.get("claim_type", "unknown")
     category = "unknown"
     financial_impact = 0.0
     details_list: list[str] = []
     shortage_qty = 0.0
 
-    # Check duplicate / overpayment first if multiple payments or hint
     if len(payments) > 1 and paid_total > invoice_total + 0.01:
         category = "duplicate_payment"
         overpaid = round(paid_total - invoice_total, 2)
@@ -451,7 +491,9 @@ def investigate_node(state: AgentState) -> AgentState:
         shortage_qty = float(dmg_qty)
         financial_impact = round(shortage_qty * unit_price, 2)
         details_list.append(f"Damaged goods reported for {shortage_qty:g} units (est. INR {financial_impact:.2f}).")
-    elif claim_hint == "wrong_product":
+    elif claim_hint == "wrong_product" or (
+        inv and deliveries and any(d["product_sku"] != inv["product_sku"] for d in deliveries)
+    ):
         category = "wrong_product"
         shortage_qty = float(invoiced_qty or ordered_qty or 1.0)
         financial_impact = round(invoice_total, 2)
@@ -487,9 +529,31 @@ def investigate_node(state: AgentState) -> AgentState:
 
     if has_conflicting_evidence:
         details_list.append(
-            f"CONFLICT: Buyer evidence indicates {buyer_delivered if buyer_delivered is not None else delivered_qty_db} delivered; "
-            f"Supplier counter-evidence asserts {supplier_delivered if supplier_delivered is not None else invoiced_qty} delivered."
+            f"CONFLICT: Shopkeeper evidence indicates {buyer_delivered if buyer_delivered is not None else delivered_qty_db} delivered; "
+            f"Vendor counter-evidence asserts {supplier_delivered if supplier_delivered is not None else invoiced_qty} delivered."
         )
+
+    # Re-route vendor contact specifically to the role handling the identified discrepancy category
+    vendor_id = state.get("vendor_id") or (inv.get("vendor_id") if inv else None)
+    routed_contact = state.get("routed_contact")
+    with get_session() as db:
+        route = route_vendor_contact(db, vendor_id=vendor_id, category=category)
+        if route:
+            routed_contact = {
+                "vendor_id": route.vendor_id,
+                "vendor_name": route.vendor_name,
+                "contact_id": route.contact_id,
+                "contact_name": route.contact_name,
+                "role": route.role,
+                "phone": route.phone,
+                "preferred_language": route.preferred_language,
+            }
+
+    price_variance_pct = (
+        round(abs(invoice_total - po_total) / po_total * 100.0, 2)
+        if po and inv and po_total > 0
+        else 0.0
+    )
 
     findings = {
         "ordered_qty": ordered_qty,
@@ -499,6 +563,7 @@ def investigate_node(state: AgentState) -> AgentState:
         "unit_price_inr": unit_price,
         "po_total_inr": po_total,
         "invoice_total_inr": invoice_total,
+        "price_variance_pct": price_variance_pct,
         "paid_total_inr": paid_total,
         "payment_count": len(payments),
         "financial_impact_inr": financial_impact,
@@ -513,12 +578,14 @@ def investigate_node(state: AgentState) -> AgentState:
         state,
         "investigate",
         f"identified_{category}",
-        findings,
+        {"findings": findings, "routed_contact": routed_contact},
     )
 
     return {
         "discrepancy_category": category,
         "findings": findings,
+        "routed_contact": routed_contact,
+        "contact_id": routed_contact["contact_id"] if routed_contact else state.get("contact_id"),
         "audit_events": events,
     }
 
@@ -528,8 +595,8 @@ def evaluate_rules_node(state: AgentState) -> AgentState:
     linked = state.get("linked_records") or {}
     inv = linked.get("invoice") or {}
     po = linked.get("po") or {}
-    supplier_id = inv.get("supplier_id") or po.get("supplier_id")
-    buyer_id = inv.get("buyer_id") or po.get("buyer_id")
+    vendor_id = state.get("vendor_id") or inv.get("vendor_id") or po.get("vendor_id")
+    shop_id = state.get("shop_id") or inv.get("shop_id") or po.get("shop_id")
     category = state.get("discrepancy_category", "unknown")
     findings = state.get("findings") or {}
     has_conflict = bool(findings.get("has_conflicting_evidence"))
@@ -537,8 +604,8 @@ def evaluate_rules_node(state: AgentState) -> AgentState:
     with get_session() as db:
         rule_eval = evaluate_business_rules(
             db,
-            supplier_id=supplier_id,
-            buyer_id=buyer_id,
+            vendor_id=vendor_id,
+            shop_id=shop_id,
             category=category,
             findings=findings,
             has_conflicting_evidence=has_conflict,
@@ -565,9 +632,15 @@ def propose_resolution_node(state: AgentState) -> AgentState:
     inv = linked.get("invoice") or {}
     payments = linked.get("payments") or []
     product = state.get("product_match") or {}
+    routed = state.get("routed_contact") or {}
 
     impact = float(findings.get("financial_impact_inr", 0.0) or 0.0)
     shortage_qty = float(findings.get("shortage_qty", 0.0) or 0.0)
+    routed_label = (
+        f" (Routed to {routed.get('contact_name')} · {str(routed.get('role', '')).upper()})"
+        if routed
+        else ""
+    )
 
     if rule_eval.get("escalation_required"):
         status = "ESCALATED"
@@ -579,7 +652,7 @@ def propose_resolution_node(state: AgentState) -> AgentState:
             "product_sku": product.get("sku"),
             "qty": shortage_qty,
             "summary": (
-                "Conflicting buyer and supplier delivery evidence detected. "
+                f"Conflicting shopkeeper and vendor delivery evidence detected{routed_label}. "
                 "Escalated to Operations team for manual reconciliation before any financial settlement."
             ),
         }
@@ -602,7 +675,7 @@ def propose_resolution_node(state: AgentState) -> AgentState:
             "invoice_number": inv.get("invoice_number"),
             "duplicate_payment_id": dup_payment_id,
             "summary": (
-                f"Duplicate payment of INR {impact:.2f} on {inv.get('invoice_number')} placed on hold. "
+                f"Duplicate payment of INR {impact:.2f} on {inv.get('invoice_number')} placed on hold{routed_label}. "
                 f"Approve refund initiation for {dup_payment_id}."
             ),
         }
@@ -618,7 +691,7 @@ def propose_resolution_node(state: AgentState) -> AgentState:
             "qty": shortage_qty,
             "summary": (
                 f"Verified {category.replace('_', ' ')} of {shortage_qty:g} units "
-                f"(INR {impact:.2f}) on {inv.get('invoice_number')}. "
+                f"(INR {impact:.2f}) on {inv.get('invoice_number')}{routed_label}. "
                 "Requires human approval to issue Credit Note or schedule Replacement Order."
             ),
         }
@@ -629,7 +702,7 @@ def propose_resolution_node(state: AgentState) -> AgentState:
             "amount_inr": impact,
             "requires_approval": True,
             "invoice_number": inv.get("invoice_number"),
-            "summary": f"Proposed financial adjustment of INR {impact:.2f} pending human approval.",
+            "summary": f"Proposed financial adjustment of INR {impact:.2f} pending human approval{routed_label}.",
         }
 
     events = _audit(
@@ -647,10 +720,21 @@ def propose_resolution_node(state: AgentState) -> AgentState:
 
 
 def communicate_node(state: AgentState) -> AgentState:
-    """Generate clear, neutral Tamil & English messages for Buyer and Supplier."""
+    """Generate clear, neutral Tamil & English messages and run SIE Guard check before dispatch."""
     status = state.get("status", "OPEN")
     if status == "AWAITING_CLARIFICATION":
-        return {}
+        buyer_msg = state.get("buyer_message", "")
+        supplier_msg = state.get("supplier_message", "")
+        lang = state.get("language", "en")
+        buyer_guard = sie_client.guard_message(buyer_msg, expected_language=lang)
+        supplier_guard = sie_client.guard_message(supplier_msg, expected_language=lang)
+        events = _audit(
+            state,
+            "guard_and_communicate",
+            "guard_checked_clarification",
+            {"buyer_guard": buyer_guard, "supplier_guard": supplier_guard},
+        )
+        return {"audit_events": events}
 
     linked = state.get("linked_records") or {}
     inv = linked.get("invoice") or {}
@@ -661,23 +745,26 @@ def communicate_node(state: AgentState) -> AgentState:
     impact = float(findings.get("financial_impact_inr", 0.0) or 0.0)
     shortage = float(findings.get("shortage_qty", 0.0) or 0.0)
     lang = state.get("language", "en")
+    routed = state.get("routed_contact") or {}
 
-    # Fetch party preferred languages from DB
     buyer_lang = lang
-    supplier_lang = "en"
+    supplier_lang = routed.get("preferred_language") or "en"
     with get_session() as db:
-        if inv.get("buyer_id"):
-            b = db.query(Party).filter(Party.id == inv["buyer_id"]).first()
-            if b:
-                buyer_lang = b.preferred_language
-        if inv.get("supplier_id"):
-            s = db.query(Party).filter(Party.id == inv["supplier_id"]).first()
-            if s:
-                supplier_lang = s.preferred_language
+        if state.get("shop_id"):
+            shop = db.query(ShopProfile).filter(ShopProfile.id == state["shop_id"]).first()
+            if shop:
+                buyer_lang = shop.preferred_language
+        if routed.get("contact_id"):
+            cnt = db.query(VendorContact).filter(VendorContact.id == routed["contact_id"]).first()
+            if cnt:
+                supplier_lang = cnt.preferred_language
+        elif state.get("vendor_id"):
+            vnd = db.query(Vendor).filter(Vendor.id == state["vendor_id"]).first()
+            if vnd:
+                supplier_lang = vnd.default_language
 
-    # Try local open-source LLM for natural wording, else crisp bilingual templates
     llm_buyer = invoke_text_llm(
-        f"Write a concise, polite WhatsApp update to the buyer in {'Tamil' if buyer_lang == 'ta' else 'English'}. "
+        f"Write a concise, polite WhatsApp update to the shopkeeper in {'Tamil' if buyer_lang == 'ta' else 'English'}. "
         "Include only the exact verified numbers provided.",
         f"Invoice: {inv_num}, Category: {category}, Status: {status}, Shortage: {shortage}, Amount INR: {impact}, Summary: {proposal.get('summary')}",
     )
@@ -687,7 +774,7 @@ def communicate_node(state: AgentState) -> AgentState:
     elif buyer_lang == "ta":
         if status == "ESCALATED":
             buyer_msg = (
-                f"வணக்கம். {inv_num} பில் தொடர்பாக வாங்குபவர் மற்றும் விநியோகஸ்தர் சான்றுகள் வேறுபடுகின்றன. "
+                f"வணக்கம். {inv_num} பில் தொடர்பாக கடைக்காரர் மற்றும் விநியோகஸ்தர் சான்றுகள் வேறுபடுகின்றன. "
                 f"விசாரணைக்காக Operations குழுவிற்கு மாற்றப்பட்டுள்ளது. (தொகை: ₹{impact:.2f})"
             )
         elif category == "duplicate_payment":
@@ -709,28 +796,47 @@ def communicate_node(state: AgentState) -> AgentState:
         else:
             buyer_msg = f"Update on {inv_num}: {proposal.get('summary', 'Investigation complete, pending approval.')}"
 
+    contact_salutation = (
+        f"{routed['contact_name']} ({str(routed['role']).title()})"
+        if routed.get("contact_name")
+        else "Vendor Team"
+    )
     if supplier_lang == "ta":
         supplier_msg = (
-            f"வணக்கம். {inv_num} பில் குறித்து {category} விசாரணை பதிவு செய்யப்பட்டுள்ளது "
+            f"வணக்கம் {contact_salutation}. {inv_num} பில் குறித்து {category} விசாரணை பதிவு செய்யப்பட்டுள்ளது "
             f"(மதிப்பு: ₹{impact:.2f}, நிலை: {status}). ஆட்சேபனை இருந்தால் சான்றுகளைப் பதிவேற்றவும்."
         )
     else:
         if status == "ESCALATED":
             supplier_msg = (
-                f"Update on {inv_num}: Thank you for submitting counter-evidence. Because buyer and supplier records conflict, "
-                f"the dispute (INR {impact:.2f}) is escalated to Operations before any debit/credit is issued."
+                f"Hi {contact_salutation}, regarding {inv_num}: Thank you for submitting counter-evidence. "
+                f"Because shopkeeper and vendor records conflict, the dispute (INR {impact:.2f}) is escalated to Operations."
             )
         else:
             supplier_msg = (
-                f"Notice on {inv_num}: Evidence shows {category.replace('_', ' ')} (INR {impact:.2f}). "
-                f"Current status: {status}. You may submit delivery proof or counter-evidence if you dispute this finding."
+                f"Hi {contact_salutation}, notice on {inv_num}: Evidence shows {category.replace('_', ' ')} (INR {impact:.2f}). "
+                f"Current status: {status}. You may reply with delivery proof or counter-evidence if you dispute this finding."
             )
+
+    buyer_guard = sie_client.guard_message(buyer_msg, expected_language=buyer_lang)
+    supplier_guard = sie_client.guard_message(supplier_msg, expected_language=supplier_lang)
+
+    if not buyer_guard["passed"]:
+        buyer_msg = f"[Held by Message Guard: {', '.join(buyer_guard['flags'])}] Update on {inv_num}: Pending Ops review."
+    if not supplier_guard["passed"]:
+        supplier_msg = f"[Held by Message Guard: {', '.join(supplier_guard['flags'])}] Notice on {inv_num}: Pending Ops review."
 
     events = _audit(
         state,
         "communicate",
-        "drafted_bilingual_responses",
-        {"buyer_lang": buyer_lang, "supplier_lang": supplier_lang},
+        "drafted_and_guarded_responses",
+        {
+            "buyer_lang": buyer_lang,
+            "supplier_lang": supplier_lang,
+            "routed_contact": routed,
+            "buyer_guard": buyer_guard,
+            "supplier_guard": supplier_guard,
+        },
     )
 
     return {

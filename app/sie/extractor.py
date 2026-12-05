@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from app.agent.llm import invoke_structured_llm
 from app.sie.language import normalize_tamil_hints
+from app.sie.sie_client import sie_client
 
 
 class ExtractedEntities(BaseModel):
@@ -37,9 +38,9 @@ class ExtractedEntities(BaseModel):
 
 KNOWN_PARTIES = [
     ("Sri Stores", ["sri stores", "ஸ்ரீ ஸ்டோர்ஸ்"]),
-    ("Lakshmi Super Mart", ["lakshmi super mart", "lakshmi", "லட்சுமி"]),
     ("ABC Distributors", ["abc distributors", "abc", "ஏபிசி"]),
     ("Kaveri FMCG Wholesale", ["kaveri fmcg", "kaveri", "காவேரி"]),
+    ("Surya Dairy & Beverages", ["surya dairy", "surya", "சூர்யா"]),
 ]
 
 KNOWN_PRODUCT_PATTERNS = [
@@ -48,6 +49,7 @@ KNOWN_PRODUCT_PATTERNS = [
     r"(aashirva+d\s*atta(?:\s*5\s*kg)?|ashirvad\s*atta|ஆசீர்வாத்\s*ஆட்டா|கோதுமை\s*மாவு)",
     r"(tata\s*salt(?:\s*1\s*kg|\s*carton)?|டாடா\s*உப்பு)",
     r"(parle[\s-]*g(?:\s*gold|\s*biscuit|\s*case)?|பார்லே\s*ஜி)",
+    r"(surya\s*milk(?:\s*crate)?|milk\s*crate|பால்\s*கிரேட்)",
 ]
 
 
@@ -164,21 +166,47 @@ def _regex_extract(text: str, role: str = "buyer") -> ExtractedEntities:
 
 
 def extract_transaction_entities(text: str, role: str = "buyer") -> ExtractedEntities:
-    """Extract structured transaction fields using local open-source LLM + regex verification."""
+    """Extract structured transaction fields using Superlinked SIE extract() + local LLM + regex verification."""
     heuristic = _regex_extract(text, role=role)
     if not text or not text.strip():
         return heuristic
 
+    glossed_text = normalize_tamil_hints(text)
+
+    # 1. Superlinked SIE extract() (GLiNER multilingual NER + GLiNER2.5-Decide classification)
+    sie_entities = sie_client.extract(
+        glossed_text,
+        labels=["company or store", "product item", "invoice or order reference", "money amount"],
+    )
+    if sie_entities:
+        for ent in sie_entities:
+            lbl = str(ent.get("label", ""))
+            val = str(ent.get("text", "")).strip()
+            score = float(ent.get("score", 0.0))
+            if not val or score < 0.45:
+                continue
+            if lbl == "company or store" and not heuristic.party_name:
+                heuristic.party_name = val
+            elif lbl == "product item" and not heuristic.product_raw:
+                heuristic.product_raw = val
+
+    sie_class = sie_client.classify_dispute(glossed_text)
+    if sie_class and heuristic.claim_type == "unknown":
+        cat, cat_score = sie_class
+        if cat_score >= 0.45:
+            heuristic.claim_type = cat
+
+    # 2. Local open-source LLM (Ollama) structured extraction if reachable
     system_prompt = (
         "You extract structured Indian B2B transaction dispute details from English, Tamil, or Tanglish text. "
         "Never invent numbers or invoice IDs that are not in the text."
     )
-    user_prompt = f"Sender role: {role}\nInput text:\n{normalize_tamil_hints(text)}"
+    user_prompt = f"Sender role: {role}\nInput text:\n{glossed_text}"
     llm_res = invoke_structured_llm(system_prompt, user_prompt, ExtractedEntities)
     if llm_res is None:
         return heuristic
 
-    # Merge deterministic regex hits with LLM output so exact IDs & numbers are never lost
+    # Merge deterministic regex/SIE hits with LLM output so exact IDs & numbers are never lost
     merged = llm_res.model_copy()
     for field_name in (
         "invoice_number",

@@ -1,4 +1,4 @@
-"""Compiled LangGraph investigation workflow and persistence orchestration."""
+"""Compiled LangGraph investigation workflow, WhatsApp chat integration, and SQLite persistence."""
 
 from __future__ import annotations
 
@@ -21,7 +21,16 @@ from app.agent.nodes import (
 )
 from app.agent.state import AgentState
 from app.db.database import get_session, init_db
-from app.db.models import AuditLog, Dispute, DisputeEvidence, Party, ResolutionAction
+from app.db.models import (
+    AuditLog,
+    ChatMessage,
+    Dispute,
+    DisputeEvidence,
+    ResolutionAction,
+    ShopProfile,
+    Vendor,
+    VendorContact,
+)
 
 _checkpointer = MemorySaver()
 
@@ -67,13 +76,14 @@ def _persist_dispute_state(
     input_format: str,
     submitted_by: str,
     file_path: Optional[str],
+    record_chat: bool = True,
 ) -> dict:
-    """Persist LangGraph run results, evidence, proposed actions, and audit logs into SQLite."""
+    """Persist LangGraph run results, evidence, actions, WhatsApp chat messages, and audit logs."""
     linked = result_state.get("linked_records") or {}
     inv = linked.get("invoice") or {}
     po = linked.get("po") or {}
     product_match = result_state.get("product_match") or {}
-    party_match = result_state.get("party_match") or {}
+    routed = result_state.get("routed_contact") or {}
     proposal = result_state.get("proposed_resolution") or {}
 
     with get_session() as db:
@@ -84,18 +94,24 @@ def _persist_dispute_state(
 
         dispute.status = result_state.get("status", "OPEN")
         dispute.category = result_state.get("discrepancy_category", "unknown")
-        if not dispute.raised_by_party_id:
+        if not dispute.raised_by_role:
             dispute.raised_by_role = submitted_by
-            dispute.raised_by_party_id = (
-                inv.get("buyer_id")
-                if submitted_by == "buyer"
-                else inv.get("supplier_id")
-            ) or party_match.get("party_id")
-            dispute.counterparty_id = (
-                inv.get("supplier_id")
-                if submitted_by == "buyer"
-                else inv.get("buyer_id")
-            )
+
+        shop_row = db.query(ShopProfile).first()
+        dispute.shop_id = (
+            result_state.get("shop_id")
+            or inv.get("shop_id")
+            or po.get("shop_id")
+            or (shop_row.id if shop_row else "SHOP-SRI")
+        )
+        dispute.vendor_id = (
+            result_state.get("vendor_id")
+            or inv.get("vendor_id")
+            or po.get("vendor_id")
+            or routed.get("vendor_id")
+        )
+        dispute.contact_id = result_state.get("contact_id") or routed.get("contact_id")
+        dispute.assigned_role = routed.get("role")
         dispute.language = result_state.get("language", "en")
         dispute.po_number = po.get("po_number") or inv.get("po_number")
         dispute.invoice_number = inv.get("invoice_number")
@@ -114,7 +130,6 @@ def _persist_dispute_state(
             else "pending_approval"
         )
 
-        # Save new evidence row
         ev = DisputeEvidence(
             dispute_id=dispute_id,
             submitted_by=submitted_by,
@@ -128,7 +143,6 @@ def _persist_dispute_state(
         )
         db.add(ev)
 
-        # Replace any still-pending unapproved actions so counter-evidence updates the proposal cleanly
         db.query(ResolutionAction).filter(
             ResolutionAction.dispute_id == dispute_id,
             ResolutionAction.approval_status == "pending",
@@ -157,6 +171,46 @@ def _persist_dispute_state(
                 )
             )
 
+        # Mirror into WhatsApp-style chat_messages if vendor context exists
+        target_vendor_id = dispute.vendor_id
+        if not target_vendor_id:
+            first_v = db.query(Vendor).first()
+            target_vendor_id = first_v.id if first_v else None
+
+        if record_chat and target_vendor_id:
+            incoming_body = raw_input.strip() or result_state.get("extracted_text", "").strip() or f"[{input_format.upper()} attachment]"
+            db.add(
+                ChatMessage(
+                    vendor_id=target_vendor_id,
+                    contact_id=dispute.contact_id,
+                    dispute_id=dispute_id,
+                    sender_type="shopkeeper" if submitted_by == "buyer" else "vendor_contact",
+                    message_type=input_format,
+                    body=incoming_body,
+                    attachment_path=file_path,
+                    language=dispute.language,
+                    sie_guard_status="n/a",
+                )
+            )
+            agent_reply = (
+                dispute.clarification_question
+                if dispute.status == "AWAITING_CLARIFICATION"
+                else (dispute.buyer_message or dispute.summary)
+            )
+            if agent_reply:
+                db.add(
+                    ChatMessage(
+                        vendor_id=target_vendor_id,
+                        contact_id=dispute.contact_id,
+                        dispute_id=dispute_id,
+                        sender_type="agent",
+                        message_type="resolution_card",
+                        body=agent_reply,
+                        language=dispute.language,
+                        sie_guard_status="passed",
+                    )
+                )
+
     return serialize_dispute(dispute_id)
 
 
@@ -167,8 +221,11 @@ def submit_dispute_input(
     file_path: Optional[str] = None,
     language: Optional[str] = None,
     dispute_id: Optional[str] = None,
+    vendor_id: Optional[str] = None,
+    contact_id: Optional[str] = None,
+    record_chat: bool = True,
 ) -> dict:
-    """Create a new dispute or add buyer/supplier evidence to an existing dispute and run LangGraph."""
+    """Create a new dispute or add evidence to an existing dispute and run LangGraph."""
     init_db()
     is_followup = bool(dispute_id)
     if not dispute_id:
@@ -180,10 +237,14 @@ def submit_dispute_input(
             if not existing:
                 raise ValueError(f"Dispute {dispute_id} not found")
             thread_id = existing.thread_id
+            vendor_id = vendor_id or existing.vendor_id
+            contact_id = contact_id or existing.contact_id
 
     initial_state: AgentState = {
         "dispute_id": dispute_id,
         "thread_id": thread_id,
+        "vendor_id": vendor_id,
+        "contact_id": contact_id,
         "input_format": input_format,
         "submitted_by": submitted_by,
         "raw_input": raw_input,
@@ -210,20 +271,17 @@ def submit_dispute_input(
         input_format=input_format,
         submitted_by=submitted_by,
         file_path=file_path,
+        record_chat=record_chat,
     )
 
 
 def process_approval(
     dispute_id: str,
     decision: str,
-    approver_name: str = "Ops Manager",
+    approver_name: str = "Karthik (Shopkeeper)",
     chosen_action_type: Optional[str] = None,
 ) -> dict:
-    """
-    Human-in-the-Loop approval gate:
-    - decision='approve': approves pending action, runs Mock APIs, sends WhatsApp, verifies resolution.
-    - decision='reject': blocks execution, logs rejection, marks dispute REJECTED/ON_HOLD.
-    """
+    """Human-in-the-Loop approval gate before executing Mock Business APIs."""
     decision_norm = decision.lower().strip()
     if decision_norm not in ("approve", "reject"):
         raise ValueError("decision must be 'approve' or 'reject'")
@@ -269,22 +327,32 @@ def process_approval(
                     details={"actions_blocked": len(pending_actions)},
                 )
             )
-        else:
-            # Send bilingual mock WhatsApp notifications to Buyer & Supplier
-            wa_logs = []
-            if dispute.raised_by_party_id:
-                buyer = db.query(Party).filter(Party.id == dispute.raised_by_party_id).first()
-                if buyer and dispute.buyer_message:
-                    wa_logs.append(
-                        send_mock_whatsapp(buyer.phone, buyer.preferred_language, dispute.buyer_message)
+            if dispute.vendor_id:
+                db.add(
+                    ChatMessage(
+                        vendor_id=dispute.vendor_id,
+                        contact_id=dispute.contact_id,
+                        dispute_id=dispute_id,
+                        sender_type="agent",
+                        message_type="resolution_card",
+                        body=f"[{dispute_id}] Action rejected and blocked by {approver_name}.",
+                        language=dispute.language,
+                        sie_guard_status="passed",
                     )
-            if dispute.counterparty_id:
-                supplier = db.query(Party).filter(Party.id == dispute.counterparty_id).first()
-                if supplier and dispute.supplier_message:
+                )
+        else:
+            wa_logs = []
+            if dispute.shop_id:
+                shop = db.query(ShopProfile).filter(ShopProfile.id == dispute.shop_id).first()
+                if shop and dispute.buyer_message:
                     wa_logs.append(
-                        send_mock_whatsapp(
-                            supplier.phone, supplier.preferred_language, dispute.supplier_message
-                        )
+                        send_mock_whatsapp(shop.phone, shop.preferred_language, dispute.buyer_message)
+                    )
+            if dispute.contact_id:
+                cnt = db.query(VendorContact).filter(VendorContact.id == dispute.contact_id).first()
+                if cnt and dispute.supplier_message:
+                    wa_logs.append(
+                        send_mock_whatsapp(cnt.phone, cnt.preferred_language, dispute.supplier_message)
                     )
 
             verification = verify_resolution(db, dispute)
@@ -303,24 +371,57 @@ def process_approval(
                     details={"verification": verification, "whatsapp_notifications": wa_logs},
                 )
             )
+            if dispute.vendor_id:
+                refs = ", ".join(verification.get("executed_refs") or [])
+                db.add(
+                    ChatMessage(
+                        vendor_id=dispute.vendor_id,
+                        contact_id=dispute.contact_id,
+                        dispute_id=dispute_id,
+                        sender_type="agent",
+                        message_type="resolution_card",
+                        body=f"[{dispute_id}] Approved by {approver_name}. Executed & Verified ({refs}).",
+                        language=dispute.language,
+                        sie_guard_status="passed",
+                    )
+                )
 
     return serialize_dispute(dispute_id)
 
 
 def serialize_dispute(dispute_id: str) -> dict:
-    """Return full JSON-serializable view of a dispute with evidence, actions, and audit trail."""
+    """Return full JSON-serializable view of a dispute with routed contact, evidence, actions, and audit trail."""
     with get_session() as db:
         d = db.query(Dispute).filter(Dispute.id == dispute_id).first()
         if not d:
             raise ValueError(f"Dispute {dispute_id} not found")
+        vendor_name = None
+        contact_info = None
+        if d.vendor_id:
+            v = db.query(Vendor).filter(Vendor.id == d.vendor_id).first()
+            vendor_name = v.name if v else None
+        if d.contact_id:
+            c = db.query(VendorContact).filter(VendorContact.id == d.contact_id).first()
+            if c:
+                contact_info = {
+                    "id": c.id,
+                    "contact_name": c.contact_name,
+                    "role": c.role,
+                    "phone": c.phone,
+                    "preferred_language": c.preferred_language,
+                }
         return {
             "id": d.id,
             "thread_id": d.thread_id,
             "status": d.status,
             "category": d.category,
             "raised_by_role": d.raised_by_role,
-            "raised_by_party_id": d.raised_by_party_id,
-            "counterparty_id": d.counterparty_id,
+            "shop_id": d.shop_id,
+            "vendor_id": d.vendor_id,
+            "vendor_name": vendor_name,
+            "contact_id": d.contact_id,
+            "assigned_role": d.assigned_role,
+            "routed_contact": contact_info,
             "language": d.language,
             "po_number": d.po_number,
             "invoice_number": d.invoice_number,

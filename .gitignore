@@ -8,10 +8,8 @@ venv/
 
 # Environment & Local Database / Uploads
 .env
-data/*.db
-data/*.sqlite*
-data/uploads/*
-!data/uploads/.gitkeep
+data/
+!data/.gitkeep
 
 # Generated temporary artifacts
 *.tmp.png

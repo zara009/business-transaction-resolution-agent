@@ -1,11 +1,11 @@
-"""Flask REST API & UI server for the Business Transaction Resolution Agent."""
+"""Flask REST API & Shopkeeper WhatsApp-style Dashboard server."""
 
 from __future__ import annotations
 
 import uuid
 from pathlib import Path
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, jsonify, render_template, request, send_from_directory
 from flask_cors import CORS
 from werkzeug.utils import secure_filename
 
@@ -14,20 +14,63 @@ from app.agent.llm import is_ollama_available
 from app.config import settings
 from app.db.database import get_session, init_db
 from app.db.models import (
+    ChatMessage,
     DeliveryRecord,
     Dispute,
     Invoice,
-    Party,
     PaymentTransaction,
     Product,
     PurchaseOrder,
+    ShopProfile,
     SupplierAgreement,
+    Vendor,
+    VendorContact,
 )
 from app.db.seed import seed_database
+from app.sie.sie_client import sie_client
 from sample_data.generate_fixtures import generate_all_fixtures
 
 app = Flask(__name__, template_folder="templates")
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16 MB upload cap
 CORS(app)
+
+
+def _resolve_allowed_file(raw_path: str | None) -> str | None:
+    """Allow file paths only inside upload_dir or sample_dir/files."""
+    if not raw_path:
+        return None
+    candidate = Path(raw_path)
+    if not candidate.is_absolute():
+        candidate = (settings.base_dir / candidate).resolve()
+    else:
+        candidate = candidate.resolve()
+    allowed_roots = [settings.upload_dir.resolve(), (settings.sample_dir / "files").resolve()]
+    for root in allowed_roots:
+        if candidate == root or root in candidate.parents:
+            return str(candidate) if candidate.exists() else None
+    return None
+
+
+@app.route("/api/fixtures")
+def list_fixtures():
+    _ensure_bootstrapped()
+    files_dir = settings.sample_dir / "files"
+    items = []
+    for p in sorted(files_dir.iterdir()):
+        if not p.is_file() or p.name.endswith(".transcript.txt"):
+            continue
+        ext = p.suffix.lower()
+        fmt = "pdf" if ext == ".pdf" else ("audio" if ext in (".wav", ".mp3", ".ogg", ".m4a") else "image")
+        items.append({"filename": p.name, "format": fmt})
+    return jsonify({"fixtures": items})
+
+
+@app.route("/api/sample-file/<path:filename>")
+def serve_sample_file(filename: str):
+    _ensure_bootstrapped()
+    files_dir = (settings.sample_dir / "files").resolve()
+    safe_name = Path(filename).name
+    return send_from_directory(str(files_dir), safe_name)
 
 
 def _ensure_bootstrapped() -> None:
@@ -46,35 +89,390 @@ def index():
 def health():
     _ensure_bootstrapped()
     ollama_up = is_ollama_available()
+    sie_status = sie_client.health_status()
     return jsonify(
         {
             "status": "ok",
+            "sie": {
+                "configured": sie_status.configured,
+                "mode": sie_status.mode,
+                "endpoint": sie_status.endpoint,
+                "reachable": sie_status.reachable,
+                "models": sie_status.models,
+            },
             "llm_mode": f"ollama ({settings.ollama_model})" if ollama_up else "local_nlp_engine (offline-ready)",
             "ollama_reachable": ollama_up,
             "ocr_engine": "RapidOCR (ONNX PP-OCRv4)",
-            "matching_engine": "RapidFuzz + Char-Ngram TF-IDF + Tamil Glossary",
+            "matching_engine": "Superlinked SIE (encode/score/extract) + RapidFuzz + Char-Ngram TF-IDF",
             "orchestrator": "LangGraph StateGraph",
         }
     )
+
+
+@app.route("/api/shop", methods=["GET", "PUT"])
+def shop_profile():
+    _ensure_bootstrapped()
+    with get_session() as db:
+        shop = db.query(ShopProfile).first()
+        if request.method == "PUT":
+            data = request.get_json(force=True) or {}
+            if not shop:
+                shop = ShopProfile(
+                    id="SHOP-SRI",
+                    shop_name=data.get("shop_name", "Sri Stores"),
+                    owner_name=data.get("owner_name", "Karthik"),
+                    phone=data.get("phone", "+91-98401-11223"),
+                )
+                db.add(shop)
+            for field in ("shop_name", "owner_name", "phone", "preferred_language", "city", "gstin"):
+                if field in data and data[field] is not None:
+                    setattr(shop, field, data[field])
+            db.flush()
+        return jsonify(
+            {
+                "id": shop.id,
+                "shop_name": shop.shop_name,
+                "owner_name": shop.owner_name,
+                "phone": shop.phone,
+                "preferred_language": shop.preferred_language,
+                "city": shop.city,
+                "gstin": shop.gstin,
+            }
+            if shop
+            else {}
+        )
+
+
+@app.route("/api/vendors", methods=["GET", "POST"])
+def vendors_endpoint():
+    _ensure_bootstrapped()
+    if request.method == "POST":
+        data = request.get_json(force=True) or {}
+        name = (data.get("name") or "").strip()
+        if not name:
+            return jsonify({"error": "Vendor name is required"}), 400
+        vendor_id = f"VND-{uuid.uuid4().hex[:5].upper()}"
+        with get_session() as db:
+            shop = db.query(ShopProfile).first()
+            v = Vendor(
+                id=vendor_id,
+                name=name,
+                category=data.get("category", "General Wholesale"),
+                city=data.get("city", "Chennai"),
+                gstin=data.get("gstin") or None,
+                default_language=data.get("default_language", "en"),
+            )
+            db.add(v)
+            # Optional initial contact supplied by the shopkeeper
+            if data.get("contact_name"):
+                cid = f"CNT-{uuid.uuid4().hex[:5].upper()}"
+                db.add(
+                    VendorContact(
+                        id=cid,
+                        vendor_id=vendor_id,
+                        contact_name=data["contact_name"].strip(),
+                        role=data.get("role", "sales"),
+                        phone=data.get("phone", "+91-90000-00000"),
+                        preferred_language=data.get("contact_language", v.default_language),
+                        handles_categories=data.get("handles_categories") or [],
+                        is_primary=True,
+                    )
+                )
+            # Create default supplier agreement for this vendor
+            db.add(
+                SupplierAgreement(
+                    id=f"AGR-{uuid.uuid4().hex[:5].upper()}",
+                    vendor_id=vendor_id,
+                    shop_id=shop.id if shop else "SHOP-SRI",
+                    shortage_claim_window_hours=int(data.get("shortage_claim_window_hours", 48)),
+                    damage_photo_required=bool(data.get("damage_photo_required", True)),
+                    allow_replacement_or_credit_note=True,
+                    duplicate_payment_auto_hold=True,
+                    notes=data.get("agreement_notes", "Added by shopkeeper."),
+                )
+            )
+        return jsonify(_serialize_vendor(vendor_id)), 201
+
+    with get_session() as db:
+        v_ids = [v.id for v in db.query(Vendor).order_by(Vendor.created_at.asc()).all()]
+    return jsonify({"vendors": [_serialize_vendor(vid) for vid in v_ids]})
+
+
+def _serialize_vendor(vendor_id: str) -> dict:
+    with get_session() as db:
+        v = db.query(Vendor).filter(Vendor.id == vendor_id).first()
+        if not v:
+            return {}
+        contacts = (
+            db.query(VendorContact)
+            .filter(VendorContact.vendor_id == v.id)
+            .order_by(VendorContact.is_primary.desc(), VendorContact.created_at.asc())
+            .all()
+        )
+        agreements = db.query(SupplierAgreement).filter(SupplierAgreement.vendor_id == v.id).all()
+        open_disputes = (
+            db.query(Dispute)
+            .filter(Dispute.vendor_id == v.id, Dispute.status != "RESOLVED")
+            .count()
+        )
+        return {
+            "id": v.id,
+            "name": v.name,
+            "category": v.category,
+            "city": v.city,
+            "gstin": v.gstin,
+            "default_language": v.default_language,
+            "open_disputes": open_disputes,
+            "contacts": [
+                {
+                    "id": c.id,
+                    "vendor_id": c.vendor_id,
+                    "contact_name": c.contact_name,
+                    "role": c.role,
+                    "phone": c.phone,
+                    "preferred_language": c.preferred_language,
+                    "handles_categories": c.handles_categories,
+                    "is_primary": c.is_primary,
+                }
+                for c in contacts
+            ],
+            "agreements": [
+                {
+                    "id": a.id,
+                    "shortage_claim_window_hours": a.shortage_claim_window_hours,
+                    "damage_photo_required": a.damage_photo_required,
+                    "duplicate_payment_auto_hold": a.duplicate_payment_auto_hold,
+                    "notes": a.notes,
+                }
+                for a in agreements
+            ],
+        }
+
+
+@app.route("/api/vendors/<vendor_id>/contacts", methods=["POST"])
+def add_vendor_contact(vendor_id: str):
+    _ensure_bootstrapped()
+    data = request.get_json(force=True) or {}
+    contact_name = (data.get("contact_name") or "").strip()
+    role = (data.get("role") or "supply").strip().lower()
+    if not contact_name:
+        return jsonify({"error": "contact_name is required"}), 400
+    role_defaults = {
+        "sales": ["order_placement"],
+        "supply": ["quantity_mismatch", "damaged_goods", "wrong_product", "missing_delivery"],
+        "accounts": ["invoice_discrepancy", "payment_mismatch", "duplicate_payment"],
+        "dispatch": ["missing_delivery", "quantity_mismatch"],
+        "owner": [],
+    }
+    with get_session() as db:
+        v = db.query(Vendor).filter(Vendor.id == vendor_id).first()
+        if not v:
+            return jsonify({"error": "Vendor not found"}), 404
+        cid = f"CNT-{uuid.uuid4().hex[:5].upper()}"
+        cnt = VendorContact(
+            id=cid,
+            vendor_id=vendor_id,
+            contact_name=contact_name,
+            role=role,
+            phone=data.get("phone", "+91-90000-00000"),
+            preferred_language=data.get("preferred_language", v.default_language),
+            handles_categories=data.get("handles_categories") or role_defaults.get(role, []),
+            is_primary=bool(data.get("is_primary", False)),
+        )
+        db.add(cnt)
+    return jsonify(_serialize_vendor(vendor_id)), 201
+
+
+@app.route("/api/products", methods=["POST"])
+def add_product():
+    _ensure_bootstrapped()
+    data = request.get_json(force=True) or {}
+    sku = (data.get("sku") or f"SKU-{uuid.uuid4().hex[:4].upper()}").strip().upper()
+    name = (data.get("canonical_name") or "").strip()
+    if not name:
+        return jsonify({"error": "canonical_name is required"}), 400
+    aliases = data.get("aliases") or []
+    if isinstance(aliases, str):
+        aliases = [a.strip() for a in aliases.split(",") if a.strip()]
+    with get_session() as db:
+        p = Product(
+            sku=sku,
+            canonical_name=name,
+            unit_name=data.get("unit_name", "box"),
+            unit_price_inr=float(data.get("unit_price_inr", 100.0)),
+            aliases=aliases,
+        )
+        db.merge(p)
+    return jsonify({"sku": sku, "canonical_name": name}), 201
+
+
+@app.route("/api/transactions", methods=["POST"])
+def add_transaction_record():
+    """Allow shopkeeper to record a new PO + Invoice (+ optional Payment) for live custom demos."""
+    _ensure_bootstrapped()
+    data = request.get_json(force=True) or {}
+    vendor_id = data.get("vendor_id")
+    product_sku = data.get("product_sku")
+    qty = float(data.get("qty", 10))
+    unit_price = float(data.get("unit_price_inr", 100))
+    total = round(qty * unit_price, 2)
+    po_num = (data.get("po_number") or f"PO-{uuid.uuid4().hex[:4].upper()}").upper()
+    inv_num = (data.get("invoice_number") or f"INV-{uuid.uuid4().hex[:4].upper()}").upper()
+
+    with get_session() as db:
+        shop = db.query(ShopProfile).first()
+        shop_id = shop.id if shop else "SHOP-SRI"
+        prod = db.query(Product).filter(Product.sku == product_sku).first()
+        if not vendor_id or not prod:
+            return jsonify({"error": "Valid vendor_id and product_sku are required"}), 400
+
+        db.add(
+            PurchaseOrder(
+                po_number=po_num,
+                shop_id=shop_id,
+                vendor_id=vendor_id,
+                product_sku=prod.sku,
+                raw_product_name=prod.canonical_name,
+                ordered_qty=qty,
+                agreed_unit_price_inr=unit_price,
+                total_amount_inr=total,
+                source_channel="whatsapp",
+                raw_message=f"Ordered {qty:g} {prod.unit_name} {prod.canonical_name}",
+            )
+        )
+        db.add(
+            Invoice(
+                invoice_number=inv_num,
+                po_number=po_num,
+                shop_id=shop_id,
+                vendor_id=vendor_id,
+                product_sku=prod.sku,
+                raw_product_name=prod.canonical_name.upper(),
+                invoiced_qty=qty,
+                unit_price_inr=unit_price,
+                total_amount_inr=total,
+                status="issued",
+            )
+        )
+        if data.get("paid_amount_inr"):
+            db.add(
+                PaymentTransaction(
+                    payment_id=f"PAY-{uuid.uuid4().hex[:4].upper()}",
+                    invoice_number=inv_num,
+                    shop_id=shop_id,
+                    vendor_id=vendor_id,
+                    amount_inr=float(data["paid_amount_inr"]),
+                    method=data.get("method", "UPI"),
+                    utr_reference=f"UPI{uuid.uuid4().hex[:10].upper()}",
+                    status="completed",
+                )
+            )
+    return jsonify({"po_number": po_num, "invoice_number": inv_num, "total_amount_inr": total}), 201
+
+
+@app.route("/api/chats/<vendor_id>")
+def get_vendor_chat(vendor_id: str):
+    _ensure_bootstrapped()
+    contact_id = request.args.get("contact_id")
+    with get_session() as db:
+        q = db.query(ChatMessage).filter(ChatMessage.vendor_id == vendor_id)
+        if contact_id:
+            q = q.filter((ChatMessage.contact_id == contact_id) | (ChatMessage.contact_id.is_(None)))
+        msgs = q.order_by(ChatMessage.created_at.asc(), ChatMessage.id.asc()).all()
+        disputes = (
+            db.query(Dispute)
+            .filter(Dispute.vendor_id == vendor_id)
+            .order_by(Dispute.updated_at.desc())
+            .all()
+        )
+        dispute_ids = [d.id for d in disputes]
+        serialized_msgs = [
+            {
+                "id": m.id,
+                "vendor_id": m.vendor_id,
+                "contact_id": m.contact_id,
+                "dispute_id": m.dispute_id,
+                "sender_type": m.sender_type,
+                "message_type": m.message_type,
+                "body": m.body,
+                "attachment_path": m.attachment_path,
+                "language": m.language,
+                "sie_guard_status": m.sie_guard_status,
+                "created_at": m.created_at.isoformat() if m.created_at else None,
+            }
+            for m in msgs
+        ]
+    return jsonify(
+        {
+            "messages": serialized_msgs,
+            "disputes": [serialize_dispute(did) for did in dispute_ids],
+        }
+    )
+
+
+@app.route("/api/chats/<vendor_id>/send", methods=["POST"])
+def send_chat_message(vendor_id: str):
+    """Send a WhatsApp message from Shopkeeper (or simulated Vendor Contact) & run LangGraph + SIE."""
+    _ensure_bootstrapped()
+    if request.content_type and "multipart/form-data" in request.content_type:
+        body = request.form.get("raw_input", "")
+        input_format = request.form.get("input_format", "text")
+        sender_type = request.form.get("sender_type", "shopkeeper")
+        contact_id = request.form.get("contact_id") or None
+        dispute_id = request.form.get("dispute_id") or None
+        uploaded = request.files.get("file")
+        sample_file = request.form.get("sample_file") or None
+        if uploaded and uploaded.filename:
+            file_path = _save_uploaded_file(uploaded)
+        elif sample_file:
+            file_path = _resolve_allowed_file(f"sample_data/files/{Path(sample_file).name}")
+        else:
+            file_path = None
+    else:
+        data = request.get_json(force=True) or {}
+        body = data.get("raw_input", "")
+        input_format = data.get("input_format", "text")
+        sender_type = data.get("sender_type", "shopkeeper")
+        contact_id = data.get("contact_id")
+        dispute_id = data.get("dispute_id")
+        sample_file = data.get("sample_file")
+        raw_fp = f"sample_data/files/{Path(sample_file).name}" if sample_file else data.get("file_path")
+        file_path = _resolve_allowed_file(raw_fp)
+
+    submitted_by = "supplier" if sender_type == "vendor_contact" else "buyer"
+    res = submit_dispute_input(
+        raw_input=body,
+        input_format=input_format,
+        submitted_by=submitted_by,
+        file_path=file_path,
+        dispute_id=dispute_id,
+        vendor_id=vendor_id,
+        contact_id=contact_id,
+        record_chat=True,
+    )
+    return jsonify(res), 201
 
 
 @app.route("/api/records")
 def get_records():
     _ensure_bootstrapped()
     with get_session() as db:
+        shop = db.query(ShopProfile).first()
         return jsonify(
             {
-                "parties": [
+                "shop": (
                     {
-                        "id": p.id,
-                        "name": p.name,
-                        "role": p.role,
-                        "phone": p.phone,
-                        "preferred_language": p.preferred_language,
-                        "city": p.city,
+                        "id": shop.id,
+                        "shop_name": shop.shop_name,
+                        "owner_name": shop.owner_name,
+                        "phone": shop.phone,
+                        "preferred_language": shop.preferred_language,
+                        "city": shop.city,
                     }
-                    for p in db.query(Party).all()
-                ],
+                    if shop
+                    else None
+                ),
+                "vendors": [_serialize_vendor(v.id) for v in db.query(Vendor).all()],
                 "products": [
                     {
                         "sku": pr.sku,
@@ -88,8 +486,8 @@ def get_records():
                 "purchase_orders": [
                     {
                         "po_number": po.po_number,
-                        "buyer_id": po.buyer_id,
-                        "supplier_id": po.supplier_id,
+                        "vendor_id": po.vendor_id,
+                        "contact_id": po.contact_id,
                         "product_sku": po.product_sku,
                         "raw_product_name": po.raw_product_name,
                         "ordered_qty": po.ordered_qty,
@@ -101,8 +499,7 @@ def get_records():
                     {
                         "invoice_number": inv.invoice_number,
                         "po_number": inv.po_number,
-                        "buyer_id": inv.buyer_id,
-                        "supplier_id": inv.supplier_id,
+                        "vendor_id": inv.vendor_id,
                         "raw_product_name": inv.raw_product_name,
                         "invoiced_qty": inv.invoiced_qty,
                         "total_amount_inr": inv.total_amount_inr,
@@ -114,6 +511,7 @@ def get_records():
                     {
                         "delivery_id": d.delivery_id,
                         "invoice_number": d.invoice_number,
+                        "vendor_id": d.vendor_id,
                         "raw_product_name": d.raw_product_name,
                         "delivered_qty": d.delivered_qty,
                         "condition": d.condition,
@@ -126,6 +524,7 @@ def get_records():
                     {
                         "payment_id": pay.payment_id,
                         "invoice_number": pay.invoice_number,
+                        "vendor_id": pay.vendor_id,
                         "amount_inr": pay.amount_inr,
                         "method": pay.method,
                         "utr_reference": pay.utr_reference,
@@ -136,8 +535,7 @@ def get_records():
                 "agreements": [
                     {
                         "id": a.id,
-                        "supplier_id": a.supplier_id,
-                        "buyer_id": a.buyer_id,
+                        "vendor_id": a.vendor_id,
                         "shortage_claim_window_hours": a.shortage_claim_window_hours,
                         "duplicate_payment_auto_hold": a.duplicate_payment_auto_hold,
                         "escalate_on_conflicting_evidence": a.escalate_on_conflicting_evidence,
@@ -181,6 +579,8 @@ def submit_dispute():
         input_format = request.form.get("input_format", "text")
         submitted_by = request.form.get("submitted_by", "buyer")
         language = request.form.get("language") or None
+        vendor_id = request.form.get("vendor_id") or None
+        contact_id = request.form.get("contact_id") or None
         uploaded = request.files.get("file")
         file_path = _save_uploaded_file(uploaded) if uploaded and uploaded.filename else None
     else:
@@ -189,7 +589,9 @@ def submit_dispute():
         input_format = data.get("input_format", "text")
         submitted_by = data.get("submitted_by", "buyer")
         language = data.get("language")
-        file_path = data.get("file_path")
+        vendor_id = data.get("vendor_id")
+        contact_id = data.get("contact_id")
+        file_path = _resolve_allowed_file(data.get("file_path"))
 
     res = submit_dispute_input(
         raw_input=raw_input,
@@ -197,6 +599,8 @@ def submit_dispute():
         submitted_by=submitted_by,
         file_path=file_path,
         language=language,
+        vendor_id=vendor_id,
+        contact_id=contact_id,
     )
     return jsonify(res), 201
 
@@ -215,7 +619,7 @@ def add_evidence(dispute_id: str):
         raw_input = data.get("raw_input", "")
         input_format = data.get("input_format", "text")
         submitted_by = data.get("submitted_by", "supplier")
-        file_path = data.get("file_path")
+        file_path = _resolve_allowed_file(data.get("file_path"))
 
     try:
         res = submit_dispute_input(
@@ -234,7 +638,7 @@ def add_evidence(dispute_id: str):
 def approve_dispute(dispute_id: str):
     data = request.get_json(force=True) or {}
     decision = data.get("decision", "approve")
-    approver = data.get("approver_name", "Ops Manager")
+    approver = data.get("approver_name", "Karthik (Shopkeeper)")
     action_type = data.get("chosen_action_type")
     try:
         res = process_approval(
@@ -254,48 +658,53 @@ def run_demo_case(case_num: int):
     fixtures = generate_all_fixtures()
 
     if case_num == 1:
-        # Case 1: Tamil Voice Note -> Invoice 10, Delivered 8 -> Shortage identified
         res = submit_dispute_input(
             input_format="audio",
             submitted_by="buyer",
             file_path=fixtures["tamil_voice_note"],
-            raw_input="",
+            vendor_id="VND-ABC",
+            contact_id="CNT-ABC-SUPPLY",
         )
     elif case_num == 2:
-        # Case 2: Misspelled product name in WhatsApp ("Magi family pak") -> matches SKU-MAGGI-12
         res = submit_dispute_input(
             input_format="text",
             submitted_by="buyer",
-            raw_input="Hi ABC Distributors, Lakshmi Super Mart here. We ordered 12 Magi family pak boxes but only 9 delivered today. Please check!",
+            raw_input="Hi ABC Distributors, Sri Stores here. We ordered 12 Magi family pak boxes on INV-1025 but only 9 delivered today.",
+            vendor_id="VND-ABC",
+            contact_id="CNT-ABC-SUPPLY",
         )
     elif case_num == 3:
-        # Case 3: Duplicate payment on INV-1026
         res = submit_dispute_input(
             input_format="text",
             submitted_by="buyer",
-            raw_input="Vanakkam Kaveri FMCG, Lakshmi Super Mart paid INV-1026 Aashirvaad Atta ₹2400 two times by mistake via UPI. Please refund duplicate payment!",
+            raw_input="Vanakkam Kaveri FMCG, Sri Stores paid INV-1026 Aashirvaad Atta ₹2400 two times by mistake via UPI. Please refund duplicate payment!",
+            vendor_id="VND-KAV",
+            contact_id="CNT-KAV-ACCTS",
         )
     elif case_num == 4:
-        # Case 4: Unreadable blurry delivery receipt -> asks clarification
         res = submit_dispute_input(
             input_format="image",
             submitted_by="buyer",
             file_path=fixtures["unreadable_receipt_image"],
-            raw_input="",
+            vendor_id="VND-KAV",
+            contact_id="CNT-KAV-SUPPLY",
         )
     elif case_num == 5:
-        # Case 5: Buyer reports shortage with clear delivery slip, then Supplier disputes with counter-evidence
         d1 = submit_dispute_input(
             input_format="image",
             submitted_by="buyer",
             file_path=fixtures["clear_receipt_image"],
             raw_input="Sri Stores reporting shortage on INV-1024",
+            vendor_id="VND-ABC",
+            contact_id="CNT-ABC-SUPPLY",
         )
         res = submit_dispute_input(
             dispute_id=d1["id"],
             input_format="text",
             submitted_by="supplier",
-            raw_input="ABC Distributors disputes this claim: for INV-1024 we actually delivered 10 boxes of Maggi and driver got full delivery signed.",
+            raw_input="Murugan (ABC Supply) disputes this claim: for INV-1024 we delivered 10 boxes of Maggi and driver got full signature.",
+            vendor_id="VND-ABC",
+            contact_id="CNT-ABC-SUPPLY",
         )
     else:
         return jsonify({"error": "Demo case must be 1..5"}), 400
@@ -305,9 +714,6 @@ def run_demo_case(case_num: int):
 
 @app.route("/api/reset", methods=["POST"])
 def reset_demo():
-    init_db()
-    with get_session() as db:
-        db.query(Dispute).delete()
     seed_database(force_reset=True)
     generate_all_fixtures()
     return jsonify({"status": "reset_complete"})

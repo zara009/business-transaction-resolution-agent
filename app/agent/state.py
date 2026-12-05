@@ -9,6 +9,12 @@ class AgentState(TypedDict, total=False):
     dispute_id: str
     thread_id: str
 
+    # Shopkeeper / Vendor / Role context
+    shop_id: Optional[str]
+    vendor_id: Optional[str]
+    contact_id: Optional[str]
+    routed_contact: Optional[dict[str, Any]]
+
     # Input metadata
     input_format: str  # text | audio | image | pdf
     submitted_by: str  # buyer | supplier

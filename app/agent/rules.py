@@ -12,27 +12,27 @@ from app.db.models import SupplierAgreement
 
 def evaluate_business_rules(
     db: Session,
-    supplier_id: Optional[str],
-    buyer_id: Optional[str],
+    vendor_id: Optional[str],
+    shop_id: Optional[str],
     category: str,
     findings: dict,
     has_conflicting_evidence: bool = False,
 ) -> dict:
-    """Evaluate supplier agreements and safety rules before proposing any financial action."""
+    """Evaluate vendor agreements and safety rules before proposing any financial action."""
     agreement: Optional[SupplierAgreement] = None
-    if supplier_id and buyer_id:
+    if vendor_id and shop_id:
         agreement = (
             db.query(SupplierAgreement)
             .filter(
-                SupplierAgreement.supplier_id == supplier_id,
-                SupplierAgreement.buyer_id == buyer_id,
+                SupplierAgreement.vendor_id == vendor_id,
+                SupplierAgreement.shop_id == shop_id,
             )
             .first()
         )
-    if not agreement and supplier_id:
+    if not agreement and vendor_id:
         agreement = (
             db.query(SupplierAgreement)
-            .filter(SupplierAgreement.supplier_id == supplier_id)
+            .filter(SupplierAgreement.vendor_id == vendor_id)
             .first()
         )
 
@@ -59,7 +59,7 @@ def evaluate_business_rules(
         if not agreement or agreement.escalate_on_conflicting_evidence:
             escalation_required = True
             holds.append(
-                "RULE_CONFLICT_ESCALATE: Buyer and supplier evidence conflict; escalated to Operations team."
+                "RULE_CONFLICT_ESCALATE: Shopkeeper and vendor evidence conflict; escalated to Operations team."
             )
 
     if category == "invoice_discrepancy":

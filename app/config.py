@@ -15,12 +15,18 @@ load_dotenv(BASE_DIR / ".env")
 class Settings:
     base_dir: Path = BASE_DIR
     data_dir: Path = BASE_DIR / "data"
-    upload_dir: Path = Path(os.getenv("UPLOAD_DIR", str(BASE_DIR / "data" / "uploads")))
+    upload_dir: Path = Path(os.getenv("UPLOAD_DIR") or str(BASE_DIR / "data" / "uploads"))
     sample_dir: Path = BASE_DIR / "sample_data"
-    database_url: str = os.getenv(
-        "DATABASE_URL",
-        f"sqlite:///{(BASE_DIR / 'data' / 'resolution_agent.db').as_posix()}",
-    )
+    database_url: str = os.getenv("DATABASE_URL") or f"sqlite:///{(BASE_DIR / 'data' / 'resolution_agent.db').as_posix()}"
+
+    # Superlinked Inference Engine (SIE) settings
+    sie_base_url: str = os.getenv("SIE_BASE_URL", "https://api.superlinked.com").rstrip("/")
+    sie_api_key: str = os.getenv("SIE_API_KEY", "").strip()
+    sie_encode_model: str = os.getenv("SIE_ENCODE_MODEL", "BAAI/bge-m3")
+    sie_score_model: str = os.getenv("SIE_SCORE_MODEL", "BAAI/bge-reranker-v2-m3")
+    sie_extract_model: str = os.getenv("SIE_EXTRACT_MODEL", "urchade/gliner_multi-v2.1")
+    sie_classify_model: str = os.getenv("SIE_CLASSIFY_MODEL", "fastino/GLiNER2.5-Decide")
+    sie_timeout_seconds: float = float(os.getenv("SIE_TIMEOUT_SECONDS", "8"))
 
     # Local open-source LLM settings (Ollama / OpenAI-compatible local server)
     llm_provider: str = os.getenv("LLM_PROVIDER", "auto").lower()

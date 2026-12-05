@@ -1,11 +1,11 @@
-"""SQLite / SQLAlchemy session management."""
+"""SQLite / SQLAlchemy session management with schema migration safety."""
 
 from __future__ import annotations
 
 from contextlib import contextmanager
 from typing import Iterator
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import settings
@@ -17,7 +17,11 @@ SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expi
 
 
 def init_db() -> None:
-    """Create all tables if they do not exist."""
+    """Create tables; if legacy v0 schema exists without vendor_contacts, recreate cleanly."""
+    insp = inspect(engine)
+    existing = set(insp.get_table_names())
+    if existing and "vendor_contacts" not in existing:
+        Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
 
 

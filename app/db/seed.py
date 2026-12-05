@@ -1,78 +1,183 @@
-"""Realistic Indian SMB seed dataset for all dispute categories and demo scenarios."""
+"""Realistic Shopkeeper-First Indian SMB seed dataset (Pulled WhatsApp Messages, Files, Multi-Role Vendors)."""
 
 from __future__ import annotations
 
 from app.db.database import get_session, init_db
 from app.db.models import (
+    AuditLog,
+    ChatMessage,
     DeliveryRecord,
+    Dispute,
+    DisputeEvidence,
     Invoice,
-    Party,
     PaymentTransaction,
     Product,
     PurchaseOrder,
+    ResolutionAction,
+    ShopProfile,
     SupplierAgreement,
+    Vendor,
+    VendorContact,
 )
 
 
 def seed_database(force_reset: bool = False) -> dict:
-    """Populate initial buyers, suppliers, catalogue, POs, invoices, deliveries, payments, and agreements."""
+    """Populate Shopkeeper profile, multi-role Vendors, pulled WhatsApp chats/files, Products, POs, Invoices, Deliveries, and Payments."""
     init_db()
     with get_session() as db:
         if force_reset:
             for model in (
+                AuditLog,
+                ResolutionAction,
+                DisputeEvidence,
+                ChatMessage,
+                Dispute,
                 PaymentTransaction,
                 DeliveryRecord,
                 Invoice,
                 PurchaseOrder,
                 SupplierAgreement,
+                VendorContact,
+                Vendor,
                 Product,
-                Party,
+                ShopProfile,
             ):
                 db.query(model).delete()
             db.flush()
 
-        if db.query(Party).count() > 0:
-            return {"status": "already_seeded", "parties": db.query(Party).count()}
+        if db.query(ShopProfile).count() > 0:
+            return {
+                "status": "already_seeded",
+                "vendors": db.query(Vendor).count(),
+                "contacts": db.query(VendorContact).count(),
+                "chats": db.query(ChatMessage).count(),
+            }
 
-        parties = [
-            Party(
-                id="BUY-SRI",
-                name="Sri Stores",
-                role="buyer",
-                phone="+91-98401-11223",
-                preferred_language="ta",
-                city="Chennai",
-                gstin="33AABCS1429B1Z1",
-            ),
-            Party(
-                id="BUY-LAKSHMI",
-                name="Lakshmi Super Mart",
-                role="buyer",
-                phone="+91-98402-44556",
-                preferred_language="en",
-                city="Madurai",
-                gstin="33AADFL2211C1Z8",
-            ),
-            Party(
-                id="SUP-ABC",
+        shop = ShopProfile(
+            id="SHOP-SRI",
+            shop_name="Sri Stores",
+            owner_name="Karthik",
+            phone="+91-98401-11223",
+            preferred_language="ta",
+            city="Chennai",
+            gstin="33AABCS1429B1Z1",
+        )
+        db.add(shop)
+
+        vendors = [
+            Vendor(
+                id="VND-ABC",
                 name="ABC Distributors",
-                role="supplier",
-                phone="+91-94440-77889",
-                preferred_language="en",
+                category="FMCG & Packaged Foods",
                 city="Chennai",
                 gstin="33AAACA9081D1Z5",
+                default_language="en",
             ),
-            Party(
-                id="SUP-KAVERI",
+            Vendor(
+                id="VND-KAV",
                 name="Kaveri FMCG Wholesale",
-                role="supplier",
-                phone="+91-94441-99001",
-                preferred_language="ta",
+                category="Staples & Groceries",
                 city="Coimbatore",
                 gstin="33AAACK5520E1Z3",
+                default_language="ta",
+            ),
+            Vendor(
+                id="VND-SUR",
+                name="Surya Dairy & Beverages",
+                category="Dairy & Cold Chain",
+                city="Chennai",
+                gstin="33AAACS7712F1Z9",
+                default_language="en",
             ),
         ]
-        db.add_all(parties)
+        db.add_all(vendors)
+
+        contacts = [
+            # ABC Distributors: 3 distinct roles
+            VendorContact(
+                id="CNT-ABC-SALES",
+                vendor_id="VND-ABC",
+                contact_name="Ramesh",
+                role="sales",
+                phone="+91-94440-11101",
+                preferred_language="en",
+                handles_categories=["order_placement"],
+                is_primary=False,
+            ),
+            VendorContact(
+                id="CNT-ABC-SUPPLY",
+                vendor_id="VND-ABC",
+                contact_name="Murugan",
+                role="supply",
+                phone="+91-94440-11102",
+                preferred_language="ta",
+                handles_categories=["quantity_mismatch", "damaged_goods", "wrong_product", "missing_delivery"],
+                is_primary=True,
+            ),
+            VendorContact(
+                id="CNT-ABC-ACCTS",
+                vendor_id="VND-ABC",
+                contact_name="Priya",
+                role="accounts",
+                phone="+91-94440-11103",
+                preferred_language="en",
+                handles_categories=["invoice_discrepancy", "payment_mismatch", "duplicate_payment"],
+                is_primary=False,
+            ),
+            # Kaveri FMCG Wholesale: 3 distinct roles
+            VendorContact(
+                id="CNT-KAV-SALES",
+                vendor_id="VND-KAV",
+                contact_name="Senthil",
+                role="sales",
+                phone="+91-94441-22101",
+                preferred_language="ta",
+                handles_categories=["order_placement"],
+                is_primary=False,
+            ),
+            VendorContact(
+                id="CNT-KAV-SUPPLY",
+                vendor_id="VND-KAV",
+                contact_name="Arun",
+                role="supply",
+                phone="+91-94441-22102",
+                preferred_language="ta",
+                handles_categories=["quantity_mismatch", "damaged_goods", "wrong_product", "missing_delivery"],
+                is_primary=False,
+            ),
+            VendorContact(
+                id="CNT-KAV-ACCTS",
+                vendor_id="VND-KAV",
+                contact_name="Anitha",
+                role="accounts",
+                phone="+91-94441-22103",
+                preferred_language="ta",
+                handles_categories=["invoice_discrepancy", "payment_mismatch", "duplicate_payment"],
+                is_primary=True,
+            ),
+            # Surya Dairy & Beverages: 2 roles
+            VendorContact(
+                id="CNT-SUR-SUPPLY",
+                vendor_id="VND-SUR",
+                contact_name="Vignesh",
+                role="supply",
+                phone="+91-94442-33101",
+                preferred_language="en",
+                handles_categories=["quantity_mismatch", "damaged_goods", "missing_delivery"],
+                is_primary=True,
+            ),
+            VendorContact(
+                id="CNT-SUR-ACCTS",
+                vendor_id="VND-SUR",
+                contact_name="Deepa",
+                role="accounts",
+                phone="+91-94442-33102",
+                preferred_language="en",
+                handles_categories=["invoice_discrepancy", "payment_mismatch", "duplicate_payment"],
+                is_primary=False,
+            ),
+        ]
+        db.add_all(contacts)
 
         products = [
             Product(
@@ -131,14 +236,28 @@ def seed_database(force_reset: bool = False) -> dict:
                     "பார்லே ஜி பிஸ்கட்",
                 ],
             ),
+            Product(
+                sku="SKU-DAIRY-CRATE",
+                canonical_name="Surya Milk Crate (12L)",
+                unit_name="crate",
+                unit_price_inr=180.0,
+                aliases=[
+                    "Surya Milk Crate",
+                    "SURYA MILK CRATE (12L)",
+                    "Milk crate",
+                    "Surya milk",
+                    "பால் கிரேட்",
+                    "சூர்யா பால்",
+                ],
+            ),
         ]
         db.add_all(products)
 
         agreements = [
             SupplierAgreement(
                 id="AGR-SRI-ABC",
-                supplier_id="SUP-ABC",
-                buyer_id="BUY-SRI",
+                vendor_id="VND-ABC",
+                shop_id="SHOP-SRI",
                 shortage_claim_window_hours=48,
                 damage_photo_required=True,
                 allow_replacement_or_credit_note=True,
@@ -146,12 +265,12 @@ def seed_database(force_reset: bool = False) -> dict:
                 max_price_variance_pct=2.0,
                 human_approval_threshold_inr=0.0,
                 escalate_on_conflicting_evidence=True,
-                notes="Standard 48h shortage reporting; credit note or replacement within 24h after verification.",
+                notes="48h shortage window; Credit Note or Replacement within 24h after verification.",
             ),
             SupplierAgreement(
-                id="AGR-LAK-KAV",
-                supplier_id="SUP-KAVERI",
-                buyer_id="BUY-LAKSHMI",
+                id="AGR-SRI-KAV",
+                vendor_id="VND-KAV",
+                shop_id="SHOP-SRI",
                 shortage_claim_window_hours=72,
                 damage_photo_required=True,
                 allow_replacement_or_credit_note=True,
@@ -159,57 +278,69 @@ def seed_database(force_reset: bool = False) -> dict:
                 max_price_variance_pct=1.5,
                 human_approval_threshold_inr=0.0,
                 escalate_on_conflicting_evidence=True,
-                notes="Duplicate payments held automatically pending Ops approval for refund.",
+                notes="Duplicate UPI payments held automatically pending Ops approval for refund.",
+            ),
+            SupplierAgreement(
+                id="AGR-SRI-SUR",
+                vendor_id="VND-SUR",
+                shop_id="SHOP-SRI",
+                shortage_claim_window_hours=24,
+                damage_photo_required=True,
+                allow_replacement_or_credit_note=True,
+                duplicate_payment_auto_hold=True,
+                max_price_variance_pct=1.0,
+                human_approval_threshold_inr=0.0,
+                escalate_on_conflicting_evidence=True,
+                notes="Perishable dairy claims require photo evidence within 24 hours; max 1% price variance.",
             ),
         ]
         db.add_all(agreements)
 
-        # Scenario 1 & 5: Sri Stores <-> ABC Distributors (INV-1024)
-        # Ordered 10 boxes Maggi @ ₹120 = ₹1,200; Invoiced 10; Delivered 8; Paid ₹1,200.
         pos = [
             PurchaseOrder(
                 po_number="PO-501",
-                buyer_id="BUY-SRI",
-                supplier_id="SUP-ABC",
+                shop_id="SHOP-SRI",
+                vendor_id="VND-ABC",
+                contact_id="CNT-ABC-SALES",
                 product_sku="SKU-MAGGI-12",
                 raw_product_name="Maggi 12 pcs",
                 ordered_qty=10,
                 agreed_unit_price_inr=120.0,
                 total_amount_inr=1200.0,
                 source_channel="whatsapp",
-                raw_message="Vanakkam ABC Distributors, please send 10 boxes Maggi 12 pcs tomorrow morning. - Sri Stores",
+                raw_message="Vanakkam Ramesh, Sri Stores needs 10 boxes Maggi 12 pcs tomorrow morning.",
             ),
-            # Scenario 2: Misspelled / messy product in WhatsApp for Lakshmi Super Mart
             PurchaseOrder(
                 po_number="PO-502",
-                buyer_id="BUY-LAKSHMI",
-                supplier_id="SUP-ABC",
+                shop_id="SHOP-SRI",
+                vendor_id="VND-ABC",
+                contact_id="CNT-ABC-SALES",
                 product_sku="SKU-MAGGI-12",
                 raw_product_name="Maggi carton",
                 ordered_qty=12,
                 agreed_unit_price_inr=120.0,
                 total_amount_inr=1440.0,
                 source_channel="whatsapp",
-                raw_message="Need 12 Maggi carton urgent for weekend sale - Lakshmi Super Mart",
+                raw_message="Send 12 Maggi carton urgent for weekend sale - Sri Stores",
             ),
-            # Scenario 3: Duplicate payment scenario (Aashirvaad Atta 10 bags @ ₹240 = ₹2,400)
             PurchaseOrder(
                 po_number="PO-503",
-                buyer_id="BUY-LAKSHMI",
-                supplier_id="SUP-KAVERI",
+                shop_id="SHOP-SRI",
+                vendor_id="VND-KAV",
+                contact_id="CNT-KAV-SALES",
                 product_sku="SKU-ATTA-5KG",
                 raw_product_name="Aashirvaad Atta 5kg",
                 ordered_qty=10,
                 agreed_unit_price_inr=240.0,
                 total_amount_inr=2400.0,
                 source_channel="whatsapp",
-                raw_message="Order 10 bags Aashirvaad Atta 5kg - Lakshmi Super Mart",
+                raw_message="10 bags Aashirvaad Atta 5kg venum - Sri Stores",
             ),
-            # Scenario 4: Unreadable receipt scenario (Tata Salt 5 cartons @ ₹480 = ₹2,400)
             PurchaseOrder(
                 po_number="PO-504",
-                buyer_id="BUY-SRI",
-                supplier_id="SUP-KAVERI",
+                shop_id="SHOP-SRI",
+                vendor_id="VND-KAV",
+                contact_id="CNT-KAV-SALES",
                 product_sku="SKU-SALT-1KG",
                 raw_product_name="Tata Salt 1kg",
                 ordered_qty=5,
@@ -218,6 +349,48 @@ def seed_database(force_reset: bool = False) -> dict:
                 source_channel="whatsapp",
                 raw_message="5 cartons Tata Salt 1kg venum - Sri Stores",
             ),
+            # Surya Dairy: Price discrepancy case (agreed ₹180/crate = ₹1800)
+            PurchaseOrder(
+                po_number="PO-505",
+                shop_id="SHOP-SRI",
+                vendor_id="VND-SUR",
+                contact_id="CNT-SUR-SUPPLY",
+                product_sku="SKU-DAIRY-CRATE",
+                raw_product_name="Surya Milk Crate",
+                ordered_qty=10,
+                agreed_unit_price_inr=180.0,
+                total_amount_inr=1800.0,
+                source_channel="whatsapp",
+                raw_message="Need 10 Surya Milk Crates at agreed ₹180/crate for morning delivery - Sri Stores",
+            ),
+            # Surya Dairy: Damaged goods case
+            PurchaseOrder(
+                po_number="PO-506",
+                shop_id="SHOP-SRI",
+                vendor_id="VND-SUR",
+                contact_id="CNT-SUR-SUPPLY",
+                product_sku="SKU-DAIRY-CRATE",
+                raw_product_name="Surya Milk Crate (12L)",
+                ordered_qty=8,
+                agreed_unit_price_inr=180.0,
+                total_amount_inr=1440.0,
+                source_channel="whatsapp",
+                raw_message="Send 8 crates Surya Milk Crate - Sri Stores",
+            ),
+            # Kaveri FMCG: Wrong product case
+            PurchaseOrder(
+                po_number="PO-507",
+                shop_id="SHOP-SRI",
+                vendor_id="VND-KAV",
+                contact_id="CNT-KAV-SALES",
+                product_sku="SKU-PARLE-G",
+                raw_product_name="Parle G Gold",
+                ordered_qty=6,
+                agreed_unit_price_inr=360.0,
+                total_amount_inr=2160.0,
+                source_channel="whatsapp",
+                raw_message="6 cases Parle G Gold biscuits anupunga - Sri Stores",
+            ),
         ]
         db.add_all(pos)
 
@@ -225,49 +398,96 @@ def seed_database(force_reset: bool = False) -> dict:
             Invoice(
                 invoice_number="INV-1024",
                 po_number="PO-501",
-                buyer_id="BUY-SRI",
-                supplier_id="SUP-ABC",
+                shop_id="SHOP-SRI",
+                vendor_id="VND-ABC",
+                contact_id="CNT-ABC-ACCTS",
                 product_sku="SKU-MAGGI-12",
                 raw_product_name="MAGGI FAMILY PACK",
                 invoiced_qty=10,
                 unit_price_inr=120.0,
                 total_amount_inr=1200.0,
                 status="issued",
+                pdf_path="sample_data/files/inv_1024_abc_distributors.pdf",
             ),
             Invoice(
                 invoice_number="INV-1025",
                 po_number="PO-502",
-                buyer_id="BUY-LAKSHMI",
-                supplier_id="SUP-ABC",
+                shop_id="SHOP-SRI",
+                vendor_id="VND-ABC",
+                contact_id="CNT-ABC-ACCTS",
                 product_sku="SKU-MAGGI-12",
                 raw_product_name="MAGGI FAMILY PACK",
                 invoiced_qty=12,
                 unit_price_inr=120.0,
                 total_amount_inr=1440.0,
                 status="issued",
+                pdf_path="sample_data/files/inv_1025_abc_distributors.pdf",
             ),
             Invoice(
                 invoice_number="INV-1026",
                 po_number="PO-503",
-                buyer_id="BUY-LAKSHMI",
-                supplier_id="SUP-KAVERI",
+                shop_id="SHOP-SRI",
+                vendor_id="VND-KAV",
+                contact_id="CNT-KAV-ACCTS",
                 product_sku="SKU-ATTA-5KG",
                 raw_product_name="AASHIRVAAD ATTA 5 KG",
                 invoiced_qty=10,
                 unit_price_inr=240.0,
                 total_amount_inr=2400.0,
                 status="issued",
+                pdf_path="sample_data/files/inv_1026_kaveri_fmcg.pdf",
             ),
             Invoice(
                 invoice_number="INV-1027",
                 po_number="PO-504",
-                buyer_id="BUY-SRI",
-                supplier_id="SUP-KAVERI",
+                shop_id="SHOP-SRI",
+                vendor_id="VND-KAV",
+                contact_id="CNT-KAV-ACCTS",
                 product_sku="SKU-SALT-1KG",
                 raw_product_name="TATA SALT CARTON",
                 invoiced_qty=5,
                 unit_price_inr=480.0,
                 total_amount_inr=2400.0,
+                status="issued",
+            ),
+            Invoice(
+                invoice_number="INV-1028",
+                po_number="PO-505",
+                shop_id="SHOP-SRI",
+                vendor_id="VND-SUR",
+                contact_id="CNT-SUR-ACCTS",
+                product_sku="SKU-DAIRY-CRATE",
+                raw_product_name="SURYA MILK CRATE (12L)",
+                invoiced_qty=10,
+                unit_price_inr=205.0,
+                total_amount_inr=2050.0,
+                status="issued",
+                pdf_path="sample_data/files/inv_1028_surya_dairy.pdf",
+            ),
+            Invoice(
+                invoice_number="INV-1029",
+                po_number="PO-506",
+                shop_id="SHOP-SRI",
+                vendor_id="VND-SUR",
+                contact_id="CNT-SUR-ACCTS",
+                product_sku="SKU-DAIRY-CRATE",
+                raw_product_name="SURYA MILK CRATE (12L)",
+                invoiced_qty=8,
+                unit_price_inr=180.0,
+                total_amount_inr=1440.0,
+                status="issued",
+            ),
+            Invoice(
+                invoice_number="INV-1030",
+                po_number="PO-507",
+                shop_id="SHOP-SRI",
+                vendor_id="VND-KAV",
+                contact_id="CNT-KAV-ACCTS",
+                product_sku="SKU-PARLE-G",
+                raw_product_name="PARLE-G BISCUIT CASE",
+                invoiced_qty=6,
+                unit_price_inr=360.0,
+                total_amount_inr=2160.0,
                 status="issued",
             ),
         ]
@@ -278,34 +498,69 @@ def seed_database(force_reset: bool = False) -> dict:
                 delivery_id="DEL-801",
                 invoice_number="INV-1024",
                 po_number="PO-501",
+                vendor_id="VND-ABC",
+                contact_id="CNT-ABC-SUPPLY",
                 product_sku="SKU-MAGGI-12",
                 raw_product_name="Maggi carton",
                 delivered_qty=8,
                 condition="partial",
                 signed_by="Karthik (Sri Stores)",
+                receipt_image_path="sample_data/files/delivery_slip_1024_clear.png",
                 notes="Driver noted 2 boxes pending due to van capacity.",
             ),
             DeliveryRecord(
                 delivery_id="DEL-802",
                 invoice_number="INV-1025",
                 po_number="PO-502",
+                vendor_id="VND-ABC",
+                contact_id="CNT-ABC-SUPPLY",
                 product_sku="SKU-MAGGI-12",
                 raw_product_name="Maggi carton",
                 delivered_qty=9,
                 condition="partial",
-                signed_by="Ramesh (Lakshmi Super Mart)",
+                signed_by="Karthik (Sri Stores)",
+                receipt_image_path="sample_data/files/delivery_slip_1025_clear.png",
                 notes="Received 9 boxes instead of 12.",
             ),
             DeliveryRecord(
                 delivery_id="DEL-803",
                 invoice_number="INV-1026",
                 po_number="PO-503",
+                vendor_id="VND-KAV",
+                contact_id="CNT-KAV-SUPPLY",
                 product_sku="SKU-ATTA-5KG",
                 raw_product_name="Aashirvaad Atta 5kg",
                 delivered_qty=10,
                 condition="good",
-                signed_by="Ramesh (Lakshmi Super Mart)",
+                signed_by="Karthik (Sri Stores)",
                 notes="All 10 bags received in good condition.",
+            ),
+            DeliveryRecord(
+                delivery_id="DEL-804",
+                invoice_number="INV-1029",
+                po_number="PO-506",
+                vendor_id="VND-SUR",
+                contact_id="CNT-SUR-SUPPLY",
+                product_sku="SKU-DAIRY-CRATE",
+                raw_product_name="Surya Milk Crate (12L)",
+                delivered_qty=8,
+                condition="damaged",
+                signed_by="Karthik (Sri Stores)",
+                receipt_image_path="sample_data/files/damaged_goods_surya_1029.png",
+                notes="3 crates crushed & leaking during cold-chain transit.",
+            ),
+            DeliveryRecord(
+                delivery_id="DEL-805",
+                invoice_number="INV-1030",
+                po_number="PO-507",
+                vendor_id="VND-KAV",
+                contact_id="CNT-KAV-SUPPLY",
+                product_sku="SKU-SALT-1KG",
+                raw_product_name="TATA SALT CARTON",
+                delivered_qty=6,
+                condition="good",
+                signed_by="Karthik (Sri Stores)",
+                notes="Wrong SKU unloaded (Tata Salt delivered instead of Parle-G).",
             ),
         ]
         db.add_all(deliveries)
@@ -314,8 +569,8 @@ def seed_database(force_reset: bool = False) -> dict:
             PaymentTransaction(
                 payment_id="PAY-901",
                 invoice_number="INV-1024",
-                buyer_id="BUY-SRI",
-                supplier_id="SUP-ABC",
+                shop_id="SHOP-SRI",
+                vendor_id="VND-ABC",
                 amount_inr=1200.0,
                 method="UPI",
                 utr_reference="UPI433910248811",
@@ -324,19 +579,18 @@ def seed_database(force_reset: bool = False) -> dict:
             PaymentTransaction(
                 payment_id="PAY-902",
                 invoice_number="INV-1025",
-                buyer_id="BUY-LAKSHMI",
-                supplier_id="SUP-ABC",
+                shop_id="SHOP-SRI",
+                vendor_id="VND-ABC",
                 amount_inr=1440.0,
                 method="UPI",
                 utr_reference="UPI433910259900",
                 status="completed",
             ),
-            # Duplicate payment for INV-1026
             PaymentTransaction(
                 payment_id="PAY-903A",
                 invoice_number="INV-1026",
-                buyer_id="BUY-LAKSHMI",
-                supplier_id="SUP-KAVERI",
+                shop_id="SHOP-SRI",
+                vendor_id="VND-KAV",
                 amount_inr=2400.0,
                 method="UPI",
                 utr_reference="UPI433910260001",
@@ -345,14 +599,138 @@ def seed_database(force_reset: bool = False) -> dict:
             PaymentTransaction(
                 payment_id="PAY-903B",
                 invoice_number="INV-1026",
-                buyer_id="BUY-LAKSHMI",
-                supplier_id="SUP-KAVERI",
+                shop_id="SHOP-SRI",
+                vendor_id="VND-KAV",
                 amount_inr=2400.0,
                 method="UPI",
                 utr_reference="UPI433910260002",
                 status="completed",
             ),
+            PaymentTransaction(
+                payment_id="PAY-904",
+                invoice_number="INV-1028",
+                shop_id="SHOP-SRI",
+                vendor_id="VND-SUR",
+                amount_inr=1800.0,
+                method="UPI",
+                utr_reference="UPI433910281122",
+                status="completed",
+            ),
         ]
         db.add_all(payments)
 
-    return {"status": "seeded", "parties": 4, "products": 4, "invoices": 4}
+        # Pulled WhatsApp History across all 3 vendors & contacts (including PDFs & images)
+        chats = [
+            # ABC Distributors - Sales (Ramesh)
+            ChatMessage(
+                vendor_id="VND-ABC",
+                contact_id="CNT-ABC-SALES",
+                sender_type="shopkeeper",
+                message_type="text",
+                body="Vanakkam Ramesh, Sri Stores needs 10 boxes Maggi 12 pcs tomorrow morning (PO-501).",
+                language="ta",
+            ),
+            ChatMessage(
+                vendor_id="VND-ABC",
+                contact_id="CNT-ABC-SALES",
+                sender_type="vendor_contact",
+                message_type="text",
+                body="Confirmed Karthik! PO-501 (10 boxes @ ₹120) and PO-502 (12 Maggi carton) booked.",
+                language="en",
+            ),
+            # ABC Distributors - Accounts (Priya)
+            ChatMessage(
+                vendor_id="VND-ABC",
+                contact_id="CNT-ABC-ACCTS",
+                sender_type="vendor_contact",
+                message_type="pdf",
+                body="Hi Sri Stores, attached Tax Invoice PDF INV-1024 (₹1,200) for PO-501.",
+                attachment_path="sample_data/files/inv_1024_abc_distributors.pdf",
+                language="en",
+            ),
+            ChatMessage(
+                vendor_id="VND-ABC",
+                contact_id="CNT-ABC-ACCTS",
+                sender_type="shopkeeper",
+                message_type="text",
+                body="Paid ₹1,200 via UPI Ref UPI433910248811 for INV-1024.",
+                language="en",
+            ),
+            # ABC Distributors - Supply (Murugan)
+            ChatMessage(
+                vendor_id="VND-ABC",
+                contact_id="CNT-ABC-SUPPLY",
+                sender_type="vendor_contact",
+                message_type="image",
+                body="வணக்கம் ஸ்ரீ ஸ்டோர்ஸ், INV-1024 டெலிவரி ரசீது (DEL-801) இணைத்துள்ளோம்.",
+                attachment_path="sample_data/files/delivery_slip_1024_clear.png",
+                language="ta",
+            ),
+            # Kaveri FMCG - Sales (Senthil)
+            ChatMessage(
+                vendor_id="VND-KAV",
+                contact_id="CNT-KAV-SALES",
+                sender_type="shopkeeper",
+                message_type="text",
+                body="வணக்கம் செந்தில், 10 பைகள் ஆசீர்வாத் ஆட்டா (PO-503) மற்றும் 6 பார்லே ஜி கேஸ் (PO-507) அனுப்புங்கள்.",
+                language="ta",
+            ),
+            # Kaveri FMCG - Accounts (Anitha)
+            ChatMessage(
+                vendor_id="VND-KAV",
+                contact_id="CNT-KAV-ACCTS",
+                sender_type="vendor_contact",
+                message_type="pdf",
+                body="வணக்கம் ஸ்ரீ ஸ்டோர்ஸ், INV-1026 (Aashirvaad Atta 5kg x 10 = ₹2,400) பில் PDF அனுப்பியுள்ளோம்.",
+                attachment_path="sample_data/files/inv_1026_kaveri_fmcg.pdf",
+                language="ta",
+            ),
+            ChatMessage(
+                vendor_id="VND-KAV",
+                contact_id="CNT-KAV-ACCTS",
+                sender_type="shopkeeper",
+                message_type="image",
+                body="Anitha, UPI statement shows INV-1026 paid twice (UPI433910260001 & UPI433910260002).",
+                attachment_path="sample_data/files/upi_receipt_1026_dup.png",
+                language="en",
+            ),
+            # Kaveri FMCG - Supply (Arun)
+            ChatMessage(
+                vendor_id="VND-KAV",
+                contact_id="CNT-KAV-SUPPLY",
+                sender_type="shopkeeper",
+                message_type="image",
+                body="Arun, driver gave this receipt for INV-1027 Tata Salt.",
+                attachment_path="sample_data/files/delivery_slip_unreadable.png",
+                language="en",
+            ),
+            # Surya Dairy - Accounts (Deepa) & Supply (Vignesh)
+            ChatMessage(
+                vendor_id="VND-SUR",
+                contact_id="CNT-SUR-ACCTS",
+                sender_type="vendor_contact",
+                message_type="pdf",
+                body="Hi Sri Stores, sharing Invoice INV-1028 for PO-505 (10 Surya Milk Crates = ₹2,050).",
+                attachment_path="sample_data/files/inv_1028_surya_dairy.pdf",
+                language="en",
+            ),
+            ChatMessage(
+                vendor_id="VND-SUR",
+                contact_id="CNT-SUR-SUPPLY",
+                sender_type="shopkeeper",
+                message_type="image",
+                body="Vignesh, 3 milk crates arrived crushed and leaking on INV-1029 (photo attached).",
+                attachment_path="sample_data/files/damaged_goods_surya_1029.png",
+                language="en",
+            ),
+        ]
+        db.add_all(chats)
+
+    return {
+        "status": "seeded",
+        "vendors": 3,
+        "contacts": 8,
+        "products": 5,
+        "invoices": 7,
+        "pulled_chats": 11,
+    }

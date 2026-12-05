@@ -6,12 +6,18 @@ langchain-openai>=0.3.0
 langgraph>=1.0.0
 langgraph-checkpoint>=3.0.0
 
+# Superlinked Inference Engine (SIE)
+# Uses official sie-sdk on Python >=3.12 and direct SIE REST API (/v1/encode, /v1/score, /v1/extract) on Python 3.11+
+requests>=2.31.0
+ormsgpack>=1.5.0
+# sie-sdk>=0.10.0 ; python_version >= "3.12"
+
 # Database & Validation
 SQLAlchemy>=2.0.0
 pydantic>=2.0.0
 python-dotenv>=1.0.0
 
-# Local Open-Source SIE (OCR, PDF, Matching, Audio)
+# Local Open-Source SIE Fallback & Multimodal Processing (OCR, PDF, Matching, Audio)
 rapidocr>=3.0.0
 onnxruntime>=1.18.0
 opencv-python>=4.9.0
@@ -23,9 +29,6 @@ RapidFuzz>=3.0.0
 scikit-learn>=1.5.0
 langdetect>=1.0.9
 SpeechRecognition>=3.10.0
-
-# Optional local Whisper for offline Tamil/English audio transcription:
-# faster-whisper>=1.0.0
 
 # Web API & UI
 Flask>=3.0.0
