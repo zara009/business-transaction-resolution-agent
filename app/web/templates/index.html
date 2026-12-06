@@ -3,966 +3,240 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Shopkeeper WhatsApp Resolution Copilot · Superlinked SIE + LangGraph</title>
-  <style>
-    :root {
-      --bg: #0b141a;
-      --panel: #111b21;
-      --panel-2: #202c33;
-      --border: #2a3942;
-      --text: #e9edef;
-      --muted: #8696a0;
-      --wa-green: #005c4b;
-      --wa-accent: #00a884;
-      --accent: #38bdf8;
-      --ok: #22c55e;
-      --warn: #f59e0b;
-      --err: #ef4444;
-      --indigo: #312e81;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      line-height: 1.4;
-    }
-    header {
-      background: var(--panel-2);
-      border-bottom: 1px solid var(--border);
-      padding: 10px 18px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 10px;
-    }
-    header h1 { margin: 0; font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
-    header .sub { color: var(--muted); font-size: 11.5px; }
-    .pill {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 999px;
-      font-size: 11px;
-      font-weight: 600;
-      background: #0ea5e922;
-      color: var(--accent);
-      border: 1px solid #38bdf844;
-    }
-    .pill.ok { background: #22c55e22; color: var(--ok); border-color: #22c55e55; }
-    .pill.warn { background: #f59e0b22; color: var(--warn); border-color: #f59e0b55; }
-    .pill.err { background: #ef444422; color: var(--err); border-color: #ef444455; }
-    .pill.role { background: #00a88422; color: var(--wa-accent); border-color: #00a88455; text-transform: uppercase; font-size: 10px; }
-
-    button {
-      background: var(--wa-accent);
-      color: #081c15;
-      border: none;
-      border-radius: 7px;
-      padding: 7px 11px;
-      font-size: 12px;
-      font-weight: 700;
-      cursor: pointer;
-    }
-    button:hover { opacity: 0.92; }
-    button.secondary { background: #2a3942; color: var(--text); font-weight: 600; }
-    button.blue { background: #2563eb; color: #fff; }
-    button.warn { background: #d97706; color: #fff; }
-    button.err { background: #dc2626; color: #fff; }
-    button.ok { background: #16a34a; color: #fff; }
-
-    .topbar {
-      background: var(--panel);
-      border-bottom: 1px solid var(--border);
-      padding: 8px 18px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
-    .demo-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-    .demo-bar span { font-size: 11.5px; color: var(--muted); font-weight: 600; }
-    .tabs { display: flex; gap: 6px; }
-    .tab-btn { background: var(--panel-2); color: var(--muted); border: 1px solid var(--border); }
-    .tab-btn.active { background: var(--accent); color: #0b141a; border-color: var(--accent); }
-
-    /* 3-Pane WhatsApp + AI Workspace */
-    .workspace {
-      display: grid;
-      grid-template-columns: 310px 1fr 430px;
-      height: calc(100vh - 108px);
-      min-height: 620px;
-    }
-    @media (max-width: 1180px) {
-      .workspace { grid-template-columns: 270px 1fr; height: auto; }
-      .agent-pane { grid-column: 1 / -1; border-left: none; border-top: 1px solid var(--border); }
-    }
-    @media (max-width: 780px) {
-      .workspace { grid-template-columns: 1fr; }
-    }
-
-    .sidebar {
-      background: var(--panel);
-      border-right: 1px solid var(--border);
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-    }
-    .sidebar-header {
-      padding: 10px 12px;
-      border-bottom: 1px solid var(--border);
-      background: var(--panel-2);
-    }
-    .shop-card {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 8px;
-    }
-    .vendor-list { overflow-y: auto; flex: 1; padding: 8px; }
-    .vendor-group {
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      margin-bottom: 10px;
-      background: #141f26;
-      overflow: hidden;
-    }
-    .vendor-title {
-      padding: 8px 10px;
-      background: var(--panel-2);
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-size: 12.5px;
-      font-weight: 700;
-    }
-    .contact-row {
-      padding: 8px 10px;
-      border-top: 1px solid var(--border);
-      cursor: pointer;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 6px;
-      font-size: 12.5px;
-    }
-    .contact-row:hover { background: #1e2c34; }
-    .contact-row.active { background: #005c4b44; border-left: 3px solid var(--wa-accent); }
-
-    /* Center WhatsApp Chat Pane */
-    .chat-pane {
-      display: flex;
-      flex-direction: column;
-      background: #0b141a;
-      overflow: hidden;
-    }
-    .chat-header {
-      background: var(--panel-2);
-      padding: 10px 14px;
-      border-bottom: 1px solid var(--border);
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
-    .chat-messages {
-      flex: 1;
-      overflow-y: auto;
-      padding: 14px 18px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      background-image: radial-gradient(#1e2c34 1px, transparent 1px);
-      background-size: 22px 22px;
-    }
-    .bubble {
-      max-width: 80%;
-      padding: 8px 12px;
-      border-radius: 10px;
-      font-size: 13px;
-      white-space: pre-wrap;
-      word-break: break-word;
-      border: 1px solid transparent;
-    }
-    .bubble.shopkeeper {
-      align-self: flex-end;
-      background: var(--wa-green);
-      border-top-right-radius: 2px;
-    }
-    .bubble.vendor_contact {
-      align-self: flex-start;
-      background: var(--panel-2);
-      border-color: var(--border);
-      border-top-left-radius: 2px;
-    }
-    .bubble.agent {
-      align-self: center;
-      max-width: 90%;
-      background: #1e1b4b;
-      border-color: #4f46e5;
-      font-size: 12.5px;
-    }
-    .bubble .b-meta {
-      font-size: 10.5px;
-      color: var(--muted);
-      margin-bottom: 3px;
-      display: flex;
-      justify-content: space-between;
-      gap: 10px;
-    }
-    .composer {
-      background: var(--panel-2);
-      border-top: 1px solid var(--border);
-      padding: 10px 12px;
-    }
-    .composer-row {
-      display: flex;
-      gap: 6px;
-      margin-bottom: 6px;
-      flex-wrap: wrap;
-      align-items: center;
-    }
-
-    /* Right AI Agent Pane */
-    .agent-pane {
-      background: var(--panel);
-      border-left: 1px solid var(--border);
-      overflow-y: auto;
-      padding: 12px;
-    }
-    .card {
-      background: var(--panel-2);
-      border: 1px solid var(--border);
-      border-radius: 9px;
-      padding: 12px;
-      margin-bottom: 10px;
-    }
-    .card h3 {
-      margin: 0 0 8px 0;
-      font-size: 12.5px;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      color: var(--accent);
-    }
-    .kpi-grid {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 7px;
-      margin-bottom: 10px;
-    }
-    .kpi {
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 7px;
-      padding: 7px 9px;
-    }
-    .kpi .k { font-size: 10.5px; color: var(--muted); }
-    .kpi .v { font-size: 15px; font-weight: 700; margin-top: 1px; }
-
-    input, select, textarea {
-      background: var(--bg);
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 7px 9px;
-      font-size: 12.5px;
-      font-family: inherit;
-    }
-    .full { width: 100%; }
-    label { display: block; font-size: 11.5px; color: var(--muted); margin-top: 7px; margin-bottom: 3px; }
-    .msg-box {
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 7px;
-      padding: 8px 10px;
-      font-size: 12px;
-      white-space: pre-wrap;
-    }
-    .log-entry {
-      border-left: 3px solid var(--accent);
-      padding: 5px 8px;
-      margin-bottom: 6px;
-      background: var(--bg);
-      border-radius: 0 6px 6px 0;
-      font-size: 11.5px;
-    }
-    .log-entry pre {
-      margin: 3px 0 0 0;
-      font-size: 10.5px;
-      color: var(--muted);
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
-
-    /* Setup & Ledger Tab */
-    .setup-container { max-width: 1350px; margin: 0 auto; padding: 16px; display: none; }
-    .setup-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 14px; margin-bottom: 16px; }
-    table { width: 100%; border-collapse: collapse; font-size: 12px; }
-    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
-    th { color: var(--muted); }
-  </style>
+  <title>VyaparLedger AI · B2B Transaction Intelligence &amp; Reconciliation Platform</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Tamil:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script defer src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
 </head>
 <body>
-  <header>
-    <div>
-      <h1>
-        Shopkeeper Transaction Copilot
-        <span class="pill">WhatsApp Demo · SQLite</span>
-      </h1>
-      <div class="sub">Shopkeeper View · Multi-Vendor &amp; Multi-Role Contacts (Sales / Supply / Accounts) · Superlinked SIE + LangGraph</div>
-    </div>
-    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-      <span class="pill ok" id="sie-badge">SIE: Checking...</span>
-      <span class="pill" id="llm-badge">LLM: Checking...</span>
-      <button class="secondary" onclick="resetDemo()">Reset Demo</button>
-    </div>
-  </header>
-
-  <div class="topbar">
-    <div class="demo-bar">
-      <span>1-Click Scenarios:</span>
-      <button class="blue" onclick="runDemo(1)">1: Tamil Voice Shortage</button>
-      <button class="blue" onclick="runDemo(2)">2: Misspelled WhatsApp</button>
-      <button class="blue" onclick="runDemo(3)">3: Duplicate UPI</button>
-      <button class="warn" onclick="runDemo(4)">4: Unreadable Slip</button>
-      <button class="secondary" onclick="runDemo(5)">5: Vendor Counter-Claim</button>
-    </div>
-    <div class="tabs">
-      <button class="tab-btn active" id="tab-wa-btn" onclick="switchTab('wa')">WhatsApp &amp; AI Agent</button>
-      <button class="tab-btn" id="tab-setup-btn" onclick="switchTab('setup')">Shopkeeper Setup &amp; SQLite Ledger</button>
-    </div>
-  </div>
-
-  <!-- TAB 1: 3-Pane WhatsApp + AI Workspace -->
-  <div id="tab-wa" class="workspace">
-    <!-- Left Sidebar: Shopkeeper + Vendors + Role Contacts -->
-    <div class="sidebar">
-      <div class="sidebar-header">
-        <div class="shop-card">
-          <div>
-            <div style="font-size:13px; font-weight:700;" id="shop-title">Sri Stores</div>
-            <div style="font-size:11px; color:var(--muted);" id="shop-sub">Owner: Karthik · TA</div>
+  <div class="app-shell" id="app-shell">
+    <!-- Collapsible Left Sidebar -->
+    <aside class="sidebar" id="sidebar" aria-label="Primary Navigation">
+      <div class="brand-header">
+        <div class="brand-logo">
+          <span class="brand-mark" aria-hidden="true">
+            <i data-lucide="layers" width="16" height="16"></i>
+          </span>
+          <div class="brand-text">
+            <div>VyaparLedger AI</div>
+            <div style="font-size:10.5px; font-weight:500; color:var(--text-muted);" id="brand-shop-sub">Sri Stores · B2B Suite</div>
           </div>
-          <button class="secondary" style="padding:4px 8px; font-size:11px;" onclick="switchTab('setup')">+ Manage Vendors</button>
         </div>
-        <input class="full" id="vendor-search" placeholder="Filter vendor or role..." oninput="renderVendorSidebar()" />
+        <button class="icon-btn" type="button" onclick="toggleSidebar()" title="Collapse sidebar" aria-label="Collapse sidebar">
+          <i data-lucide="panel-left-close" width="16" height="16"></i>
+        </button>
       </div>
-      <div class="vendor-list" id="vendor-list"></div>
-    </div>
 
-    <!-- Center Pane: WhatsApp Chat -->
-    <div class="chat-pane">
-      <div class="chat-header">
-        <div>
-          <div style="font-weight:700; font-size:14px;" id="chat-contact-title">Select a vendor contact</div>
-          <div style="font-size:11.5px; color:var(--muted);" id="chat-contact-sub">—</div>
+      <nav class="sidebar-scroll" id="sidebar-nav">
+        <div class="nav-group">
+          <div class="nav-section-title" data-i18n="nav_workspace">Workspace</div>
+          <button class="nav-item active" data-page="overview" onclick="navigate('overview')">
+            <i data-lucide="layout-dashboard"></i><span class="nav-label" data-i18n="page_overview">Overview</span>
+          </button>
+          <button class="nav-item" data-page="transactions" onclick="navigate('transactions')">
+            <i data-lucide="arrow-left-right"></i><span class="nav-label" data-i18n="page_transactions">Transactions</span>
+          </button>
+          <button class="nav-item" data-page="ai-insights" onclick="navigate('ai-insights')">
+            <i data-lucide="sparkles"></i><span class="nav-label" data-i18n="page_ai_insights">AI Insights</span>
+            <span class="nav-badge" id="badge-insights">0</span>
+          </button>
         </div>
-        <div id="chat-role-badge"></div>
-      </div>
 
-      <div class="chat-messages" id="chat-messages">
-        <div style="color:var(--muted); font-size:13px; text-align:center; margin-top:40px;">
-          Choose any vendor contact on the left (e.g. ABC Distributors → Murugan · SUPPLY) to chat or run a scenario.
+        <div class="nav-group">
+          <div class="nav-section-title" data-i18n="nav_procurement">Procurement &amp; Sales</div>
+          <button class="nav-item" data-page="purchase-orders" onclick="navigate('purchase-orders')">
+            <i data-lucide="clipboard-list"></i><span class="nav-label" data-i18n="page_po">Purchase Orders</span>
+          </button>
+          <button class="nav-item" data-page="sales-orders" onclick="navigate('sales-orders')">
+            <i data-lucide="shopping-bag"></i><span class="nav-label" data-i18n="page_so">Sales Orders</span>
+          </button>
+          <button class="nav-item" data-page="goods-receipts" onclick="navigate('goods-receipts')">
+            <i data-lucide="package-check"></i><span class="nav-label" data-i18n="page_grn">Goods Receipts</span>
+          </button>
+          <button class="nav-item" data-page="invoices" onclick="navigate('invoices')">
+            <i data-lucide="file-text"></i><span class="nav-label" data-i18n="page_invoices">Invoices</span>
+          </button>
         </div>
-      </div>
 
-      <form class="composer" onsubmit="sendChatMessage(event)">
-        <div class="composer-row">
-          <select id="chat_sender_type" style="width:auto;">
-            <option value="shopkeeper">Send as: Shopkeeper (Me)</option>
-            <option value="vendor_contact">Simulate: Vendor Contact Reply</option>
-          </select>
-          <select id="chat_format" style="width:auto;">
-            <option value="text">WhatsApp Text</option>
-            <option value="image">Receipt / Damage Photo (OCR)</option>
-            <option value="pdf">Invoice PDF</option>
-            <option value="audio">Voice Note</option>
-          </select>
-          <select id="chat_sample_file" style="flex:1; min-width:150px;" onchange="onSampleSelected()">
-            <option value="">Attach pulled sample file (optional)...</option>
-          </select>
-          <input type="file" id="chat_file" style="flex:1; min-width:140px;" />
+        <div class="nav-group">
+          <div class="nav-section-title" data-i18n="nav_financial">Financial Management</div>
+          <button class="nav-item" data-page="reconciliation" onclick="navigate('reconciliation')">
+            <i data-lucide="scale"></i><span class="nav-label" data-i18n="page_reconciliation">Payment Reconciliation</span>
+          </button>
+          <button class="nav-item" data-page="outstanding" onclick="navigate('outstanding')">
+            <i data-lucide="clock-alert"></i><span class="nav-label" data-i18n="page_outstanding">Outstanding Payments</span>
+          </button>
+          <button class="nav-item" data-page="payment-history" onclick="navigate('payment-history')">
+            <i data-lucide="receipt"></i><span class="nav-label" data-i18n="page_pay_history">Payment History</span>
+          </button>
         </div>
-        <div class="composer-row" style="margin-bottom:0;">
-          <input class="full" id="chat_input" style="flex:1;" placeholder="Type message in English, Tamil (மேகி 2 பாக்ஸ் குறைவு), or Tanglish..." />
-          <button type="submit">Send &amp; Analyze</button>
+
+        <div class="nav-group">
+          <div class="nav-section-title" data-i18n="nav_resolution">Resolution Management</div>
+          <button class="nav-item" data-page="disputes" onclick="navigate('disputes')">
+            <i data-lucide="shield-alert"></i><span class="nav-label" data-i18n="page_disputes">Disputes</span>
+            <span class="nav-badge" id="badge-disputes">0</span>
+          </button>
+          <button class="nav-item" data-page="approvals" onclick="navigate('approvals')">
+            <i data-lucide="check-circle-2"></i><span class="nav-label" data-i18n="page_approvals">Pending Approvals</span>
+            <span class="nav-badge" id="badge-approvals">0</span>
+          </button>
+          <button class="nav-item" data-page="resolved" onclick="navigate('resolved')">
+            <i data-lucide="archive-restore"></i><span class="nav-label" data-i18n="page_resolved">Resolved Cases</span>
+          </button>
         </div>
-      </form>
-    </div>
 
-    <!-- Right Pane: AI Agent Brain (LangGraph + Superlinked SIE) -->
-    <div class="agent-pane" id="agent-pane">
-      <div class="card">
-        <h3>AI Agent Investigation Brain</h3>
-        <p style="color:var(--muted); font-size:12px; margin:0;">
-          Send a WhatsApp message or click one of the 5 Scenarios above. The agent will extract entities via Superlinked SIE, match records, route to the right vendor role, evaluate rules, and pause for your approval.
-        </p>
+        <div class="nav-group">
+          <div class="nav-section-title" data-i18n="nav_business">Business Management</div>
+          <button class="nav-item" data-page="vendors" onclick="navigate('vendors')">
+            <i data-lucide="building-2"></i><span class="nav-label" data-i18n="page_vendors">Vendors &amp; Customers</span>
+          </button>
+          <button class="nav-item" data-page="reports" onclick="navigate('reports')">
+            <i data-lucide="bar-chart-3"></i><span class="nav-label" data-i18n="page_reports">Reports &amp; Analytics</span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-section-title" data-i18n="nav_admin">Administration</div>
+          <button class="nav-item" data-page="integrations" onclick="navigate('integrations')">
+            <i data-lucide="plug-zap"></i><span class="nav-label" data-i18n="page_integrations">Integrations</span>
+          </button>
+          <button class="nav-item" data-page="settings" onclick="navigate('settings')">
+            <i data-lucide="settings"></i><span class="nav-label" data-i18n="page_settings">Settings</span>
+          </button>
+        </div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <i data-lucide="database" width="15" height="15"></i>
+        <span class="sidebar-footer-text" id="sidebar-engine-status">SQLite · LangGraph · SIE</span>
       </div>
-    </div>
-  </div>
+    </aside>
 
-  <!-- TAB 2: Shopkeeper Setup & SQLite Ledger -->
-  <div id="tab-setup" class="setup-container">
-    <div class="setup-grid">
-      <div class="card">
-        <h3>1. Shopkeeper Profile (My Shop)</h3>
-        <form onsubmit="saveShopProfile(event)">
-          <label>Shop Name</label><input class="full" id="sp_name" required />
-          <label>Owner Name</label><input class="full" id="sp_owner" required />
-          <label>WhatsApp Phone</label><input class="full" id="sp_phone" required />
-          <label>Preferred Language</label>
-          <select class="full" id="sp_lang"><option value="ta">Tamil (ta)</option><option value="en">English (en)</option></select>
-          <label>City</label><input class="full" id="sp_city" />
-          <div style="margin-top:10px;"><button type="submit">Save Shop Profile</button></div>
-        </form>
-      </div>
-
-      <div class="card">
-        <h3>2. Add New Vendor + Primary Contact</h3>
-        <form onsubmit="createVendor(event)">
-          <label>Vendor / Distributor Name</label><input class="full" id="nv_name" placeholder="e.g. Madurai Traders" required />
-          <label>Category</label><input class="full" id="nv_cat" placeholder="e.g. Groceries & Beverages" />
-          <label>Initial Contact Person</label><input class="full" id="nv_cname" placeholder="e.g. Velan" required />
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-            <div>
-              <label>Role</label>
-              <select class="full" id="nv_role">
-                <option value="sales">Sales</option>
-                <option value="supply">Supply / Delivery</option>
-                <option value="accounts">Accounts / Billing</option>
-                <option value="dispatch">Dispatch</option>
-                <option value="owner">Owner</option>
-              </select>
-            </div>
-            <div>
-              <label>Language</label>
-              <select class="full" id="nv_lang"><option value="ta">Tamil</option><option value="en">English</option></select>
-            </div>
+    <!-- Main Workspace -->
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn" type="button" onclick="toggleMobileSidebar()" title="Menu" aria-label="Menu">
+            <i data-lucide="menu" width="16" height="16"></i>
+          </button>
+          <div class="page-breadcrumb">
+            <span class="crumb-group" id="topbar-group">Workspace</span>
+            <span class="crumb-title" id="topbar-title">Business Overview</span>
           </div>
-          <label>Phone</label><input class="full" id="nv_phone" placeholder="+91-98765-43210" />
-          <div style="margin-top:10px;"><button type="submit">Add Vendor to SQLite</button></div>
-        </form>
-      </div>
+        </div>
 
-      <div class="card">
-        <h3>3. Add Role Contact to Existing Vendor</h3>
-        <form onsubmit="createContact(event)">
-          <label>Select Vendor</label><select class="full" id="nc_vendor"></select>
-          <label>Contact Person Name</label><input class="full" id="nc_name" placeholder="e.g. Selvam" required />
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-            <div>
-              <label>Role</label>
-              <select class="full" id="nc_role">
-                <option value="supply">Supply / Delivery</option>
-                <option value="accounts">Accounts / Billing</option>
-                <option value="sales">Sales</option>
-                <option value="dispatch">Dispatch</option>
-                <option value="owner">Owner</option>
-              </select>
-            </div>
-            <div>
-              <label>Language</label>
-              <select class="full" id="nc_lang"><option value="ta">Tamil</option><option value="en">English</option></select>
-            </div>
+        <div class="topbar-search">
+          <i data-lucide="search" width="15" height="15" class="search-icon"></i>
+          <input type="text" id="global-search" placeholder="Search PO, invoice, vendor, UTR, or dispute..." autocomplete="off" />
+          <div class="search-results-dropdown" id="search-dropdown"></div>
+        </div>
+
+        <div class="topbar-right">
+          <div class="lang-toggle" role="group" aria-label="Language selection">
+            <button type="button" id="lang-en-btn" class="active" onclick="setUiLang('en')">EN</button>
+            <button type="button" id="lang-ta-btn" onclick="setUiLang('ta')">தமிழ்</button>
           </div>
-          <label>Phone</label><input class="full" id="nc_phone" placeholder="+91-94440-55555" />
-          <div style="margin-top:10px;"><button type="submit">Add Contact Role</button></div>
-        </form>
-      </div>
 
-      <div class="card">
-        <h3>4. Add Product / Log PO &amp; Invoice</h3>
-        <form onsubmit="createProduct(event)" style="margin-bottom:10px;">
-          <label>New Product Name &amp; Price (INR)</label>
-          <div style="display:grid; grid-template-columns:2fr 1fr; gap:6px;">
-            <input id="np_name" placeholder="e.g. Bru Instant Coffee Box" required />
-            <input id="np_price" type="number" step="0.01" placeholder="Price" value="180" required />
-          </div>
-          <label>Messy / Tamil Aliases (comma-separated)</label>
-          <input class="full" id="np_aliases" placeholder="e.g. Bru coffee, ப்ரூ காபி" />
-          <div style="margin-top:6px;"><button type="submit" class="secondary">Add Product SKU</button></div>
-        </form>
-        <hr style="border:0; border-top:1px solid var(--border); margin:10px 0;" />
-        <form onsubmit="createTransaction(event)">
-          <label>Quick PO + Invoice (for custom chat test)</label>
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
-            <select id="nt_vendor"></select>
-            <select id="nt_sku"></select>
-          </div>
-          <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; margin-top:6px;">
-            <input id="nt_inv" placeholder="INV-1099" />
-            <input id="nt_qty" type="number" value="10" placeholder="Qty" />
-            <input id="nt_price" type="number" value="120" placeholder="Unit ₹" />
-          </div>
-          <div style="margin-top:8px;"><button type="submit">Create PO + Invoice</button></div>
-        </form>
-      </div>
-    </div>
-
-    <div class="card">
-      <h3>SQLite Database Explorer</h3>
-      <div id="ledger-content">Loading...</div>
-    </div>
-  </div>
-
-  <script>
-    let vendorsData = [];
-    let selectedVendorId = null;
-    let selectedContactId = null;
-    let selectedDisputeId = null;
-    let currentDisputes = [];
-
-    let fixturesData = [];
-
-    function esc(str) {
-      return String(str ?? '')
-        .replaceAll('&', '&amp;')
-        .replaceAll('<', '&lt;')
-        .replaceAll('>', '&gt;')
-        .replaceAll('"', '&quot;')
-        .replaceAll("'", '&#39;');
-    }
-
-    async function loadFixtures() {
-      const res = await fetch('/api/fixtures');
-      const data = await res.json();
-      fixturesData = data.fixtures || [];
-      const sel = document.getElementById('chat_sample_file');
-      sel.innerHTML = '<option value="">Attach pulled sample file (optional)...</option>' +
-        fixturesData.map(f => `<option value="${esc(f.filename)}" data-fmt="${esc(f.format)}">${esc(f.filename)} (${esc(f.format.toUpperCase())})</option>`).join('');
-    }
-
-    function onSampleSelected() {
-      const sel = document.getElementById('chat_sample_file');
-      const opt = sel.options[sel.selectedIndex];
-      const fmt = opt ? opt.getAttribute('data-fmt') : '';
-      if (fmt) document.getElementById('chat_format').value = fmt;
-    }
-
-    function statusPill(status) {
-      const cls = status === 'RESOLVED' ? 'ok'
-        : (status === 'AWAITING_CLARIFICATION' || status === 'AWAITING_APPROVAL') ? 'warn'
-        : (status === 'ESCALATED' || status === 'REJECTED' || status === 'ON_HOLD') ? 'err'
-        : '';
-      return `<span class="pill ${cls}">${status}</span>`;
-    }
-
-    async function loadHealth() {
-      const res = await fetch('/api/health');
-      const data = await res.json();
-      const sie = data.sie || {};
-      const sieBadge = document.getElementById('sie-badge');
-      sieBadge.textContent = `Superlinked SIE: ${sie.mode || 'local_fallback'} (${(sie.models || {}).encode || 'BAAI/bge-m3'})`;
-      sieBadge.className = sie.reachable ? 'pill ok' : 'pill warn';
-      document.getElementById('llm-badge').textContent = `LLM: ${data.llm_mode} · OCR: ${data.ocr_engine}`;
-    }
-
-    async function loadShopAndVendors() {
-      const [shopRes, vRes] = await Promise.all([fetch('/api/shop'), fetch('/api/vendors')]);
-      const shop = await shopRes.json();
-      const vJson = await vRes.json();
-      vendorsData = vJson.vendors || [];
-
-      if (shop && shop.shop_name) {
-        document.getElementById('shop-title').textContent = shop.shop_name;
-        document.getElementById('shop-sub').textContent = `Owner: ${shop.owner_name} · ${(shop.preferred_language || 'ta').toUpperCase()} · ${shop.city || ''}`;
-        document.getElementById('sp_name').value = shop.shop_name || '';
-        document.getElementById('sp_owner').value = shop.owner_name || '';
-        document.getElementById('sp_phone').value = shop.phone || '';
-        document.getElementById('sp_lang').value = shop.preferred_language || 'ta';
-        document.getElementById('sp_city').value = shop.city || '';
-      }
-
-      if (!selectedVendorId && vendorsData.length) {
-        selectedVendorId = vendorsData[0].id;
-        const primary = vendorsData[0].contacts.find(c => c.is_primary) || vendorsData[0].contacts[0];
-        selectedContactId = primary ? primary.id : null;
-      }
-      renderVendorSidebar();
-      populateSetupDropdowns();
-      if (selectedVendorId) await loadVendorChat();
-    }
-
-    function renderVendorSidebar() {
-      const q = (document.getElementById('vendor-search').value || '').toLowerCase();
-      const container = document.getElementById('vendor-list');
-      container.innerHTML = vendorsData.map(v => {
-        const contacts = (v.contacts || []).filter(c =>
-          !q || v.name.toLowerCase().includes(q) || c.contact_name.toLowerCase().includes(q) || c.role.toLowerCase().includes(q)
-        );
-        if (q && !contacts.length && !v.name.toLowerCase().includes(q)) return '';
-        const list = contacts.length ? contacts : (v.contacts || []);
-        return `
-          <div class="vendor-group">
-            <div class="vendor-title">
-              <span>${v.name}</span>
-              ${v.open_disputes ? `<span class="pill warn">${v.open_disputes} open</span>` : `<span style="font-size:10.5px; color:var(--muted);">${v.category}</span>`}
-            </div>
-            ${list.map(c => `
-              <div class="contact-row ${c.id === selectedContactId ? 'active' : ''}" onclick="selectContact('${v.id}', '${c.id}')">
-                <div>
-                  <div style="font-weight:600;">${c.contact_name}</div>
-                  <div style="font-size:10.5px; color:var(--muted);">${c.phone} · ${c.preferred_language.toUpperCase()}</div>
-                </div>
-                <span class="pill role">${c.role}</span>
+          <div class="notif-wrapper">
+            <button class="icon-btn" type="button" onclick="toggleNotifPopover()" title="Notifications" aria-label="Notifications">
+              <i data-lucide="bell" width="16" height="16"></i>
+            </button>
+            <span class="notif-dot" id="notif-count" style="display:none;">0</span>
+            <div class="popover-panel" id="notif-popover">
+              <div class="popover-header">
+                <span>Alerts &amp; Pending Actions</span>
+                <button class="btn btn-secondary btn-sm" type="button" onclick="navigate('approvals'); closePopovers();">View All</button>
               </div>
-            `).join('')}
-          </div>
-        `;
-      }).join('');
-    }
-
-    async function selectContact(vendorId, contactId) {
-      selectedVendorId = vendorId;
-      selectedContactId = contactId;
-      selectedDisputeId = null;
-      renderVendorSidebar();
-      await loadVendorChat();
-    }
-
-    async function loadVendorChat() {
-      const vendor = vendorsData.find(v => v.id === selectedVendorId);
-      const contact = vendor ? (vendor.contacts || []).find(c => c.id === selectedContactId) : null;
-      document.getElementById('chat-contact-title').textContent = vendor
-        ? `${vendor.name}${contact ? ' · ' + contact.contact_name : ''}`
-        : 'Select a contact';
-      document.getElementById('chat-contact-sub').textContent = contact
-        ? `${contact.phone} · Preferred Lang: ${contact.preferred_language.toUpperCase()} · Handles: ${(contact.handles_categories || []).join(', ') || 'General'}`
-        : '';
-      document.getElementById('chat-role-badge').innerHTML = contact ? `<span class="pill role">${contact.role}</span>` : '';
-
-      const url = selectedContactId
-        ? `/api/chats/${selectedVendorId}?contact_id=${encodeURIComponent(selectedContactId)}`
-        : `/api/chats/${selectedVendorId}`;
-      const res = await fetch(url);
-      const data = await res.json();
-      const msgs = data.messages || [];
-      currentDisputes = data.disputes || [];
-
-      const msgBox = document.getElementById('chat-messages');
-      if (!msgs.length) {
-        msgBox.innerHTML = `<div style="color:var(--muted); font-size:12.5px; text-align:center; margin-top:30px;">No WhatsApp messages with this contact yet. Send a message below to start!</div>`;
-      } else {
-        msgBox.innerHTML = msgs.map(m => {
-          const senderLabel = m.sender_type === 'shopkeeper' ? 'You (Shopkeeper)'
-            : m.sender_type === 'agent' ? 'AI Resolution Agent'
-            : (contact ? `${contact.contact_name} (${contact.role})` : 'Vendor');
-          const guardTag = m.sender_type === 'agent' ? `<span class="pill ok" style="font-size:9.5px;">SIE Guard: ${m.sie_guard_status}</span>` : '';
-          const fname = m.attachment_path ? m.attachment_path.split(/[/\\\\]/).pop() : '';
-          const isSample = fname && fixturesData.some(f => f.filename === fname);
-          const attachTag = fname
-            ? `<div style="font-size:10.5px; color:var(--accent); margin-top:4px;">Attachment: ${
-                isSample
-                  ? `<a href="/api/sample-file/${encodeURIComponent(fname)}" target="_blank" style="color:var(--accent);">${esc(fname)}</a>`
-                  : esc(fname)
-              }</div>`
-            : '';
-          return `
-            <div class="bubble ${esc(m.sender_type)}">
-              <div class="b-meta">
-                <span><b>${esc(senderLabel)}</b> · ${esc(m.message_type)}</span>
-                <span>${guardTag}</span>
-              </div>
-              <div>${esc(m.body)}</div>
-              ${attachTag}
+              <div class="popover-list" id="notif-list"></div>
             </div>
-          `;
-        }).join('');
-        msgBox.scrollTop = msgBox.scrollHeight;
-      }
-
-      if (currentDisputes.length) {
-        if (!selectedDisputeId || !currentDisputes.find(d => d.id === selectedDisputeId)) {
-          selectedDisputeId = currentDisputes[0].id;
-        }
-        renderAgentBrain(currentDisputes.find(d => d.id === selectedDisputeId));
-      } else {
-        document.getElementById('agent-pane').innerHTML = `
-          <div class="card">
-            <h3>AI Agent Investigation Brain</h3>
-            <p style="color:var(--muted); font-size:12px; margin:0;">No disputes recorded for this vendor yet. Send a complaint, voice note, receipt photo, or PDF in the chat to trigger investigation.</p>
-          </div>`;
-      }
-    }
-
-    function renderAgentBrain(d) {
-      if (!d) return;
-      const f = d.findings || {};
-      const r = d.rule_evaluation || {};
-      const p = d.proposed_resolution || {};
-      const rc = d.routed_contact || {};
-      const pendingAction = (d.actions || []).find(a => a.approval_status === 'pending');
-
-      const disputeOptions = currentDisputes.map(item =>
-        `<option value="${item.id}" ${item.id === d.id ? 'selected' : ''}>${item.id} · ${item.invoice_number || 'Unlinked'} (${item.status})</option>`
-      ).join('');
-
-      document.getElementById('agent-pane').innerHTML = `
-        <div class="card">
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:8px;">
-            <h3 style="margin:0;">Dispute Investigation</h3>
-            <select style="width:auto; font-size:11.5px;" onchange="selectedDisputeId=this.value; renderAgentBrain(currentDisputes.find(x=>x.id===this.value))">
-              ${disputeOptions}
-            </select>
           </div>
-          <div style="display:flex; gap:5px; flex-wrap:wrap; margin-bottom:8px;">
-            ${statusPill(d.status)}
-            <span class="pill">Match: ${(d.match_confidence * 100).toFixed(0)}%</span>
-            <span class="pill">Lang: ${(d.language || 'en').toUpperCase()}</span>
-            ${rc.contact_name ? `<span class="pill role">Routed → ${rc.contact_name} (${rc.role})</span>` : ''}
-          </div>
-          <div style="font-size:11.5px; color:var(--muted); margin-bottom:8px;">
-            Category: <b style="color:var(--text);">${(d.category || '').replaceAll('_', ' ')}</b> · PO: ${d.po_number || 'N/A'} · Inv: ${d.invoice_number || 'N/A'} · SKU: ${d.product_sku || 'N/A'}
-          </div>
-          <div class="kpi-grid">
-            <div class="kpi"><div class="k">Ordered</div><div class="v">${f.ordered_qty ?? '-'}</div></div>
-            <div class="kpi"><div class="k">Invoiced</div><div class="v">${f.invoiced_qty ?? '-'}</div></div>
-            <div class="kpi"><div class="k">Delivered</div><div class="v">${f.delivered_qty ?? '-'}</div></div>
-            <div class="kpi"><div class="k">Paid (INR)</div><div class="v">${f.paid_total_inr != null ? '₹' + f.paid_total_inr : '-'}</div></div>
-            <div class="kpi"><div class="k">Shortage</div><div class="v">${f.shortage_qty ?? 0}</div></div>
-            <div class="kpi"><div class="k">Impact</div><div class="v" style="color:var(--warn);">₹${f.financial_impact_inr ?? 0}</div></div>
-          </div>
-          <div class="msg-box">${(f.summary_points || [d.summary]).join('\n')}</div>
+
+          <button class="profile-chip" type="button" onclick="navigate('settings')" title="Account Settings">
+            <span class="avatar" id="user-avatar">K</span>
+            <span class="profile-meta">
+              <strong id="user-name">Karthik</strong>
+              <span id="user-shop">Sri Stores</span>
+            </span>
+          </button>
+          <button class="icon-btn" type="button" onclick="navigate('settings')" title="Account Settings" aria-label="Account Settings">
+            <i data-lucide="sliders-horizontal" width="15" height="15"></i>
+          </button>
         </div>
+      </header>
 
-        ${pendingAction ? `
-          <div class="card" style="border-color:#f59e0b88; background:#f59e0b11;">
-            <h3 style="color:var(--warn);">Human Approval Gate · ${pendingAction.action_type} (₹${pendingAction.amount_inr})</h3>
-            <div style="font-size:12px; margin-bottom:8px;">${p.summary || ''}</div>
-            <div style="display:flex; gap:6px; flex-wrap:wrap;">
-              ${pendingAction.action_type === 'credit_note' ? `
-                <button class="ok" onclick="approveDispute('${d.id}', 'approve', 'credit_note')">Approve Credit Note</button>
-                <button class="blue" onclick="approveDispute('${d.id}', 'approve', 'replacement_order')">Approve Replacement</button>
-              ` : `
-                <button class="ok" onclick="approveDispute('${d.id}', 'approve')">Approve ${pendingAction.action_type.replaceAll('_', ' ')}</button>
-              `}
-              <button class="err" onclick="approveDispute('${d.id}', 'reject')">Reject &amp; Block</button>
-            </div>
-          </div>
-        ` : ''}
+      <main class="page-body" id="page-body">
+        <div class="card">Loading workspace...</div>
+      </main>
+    </div>
+  </div>
 
-        <div class="card">
-          <h3>Rules &amp; Bilingual Messages</h3>
-          <div style="font-size:11px; color:var(--muted); margin-bottom:4px;">Agreement: ${r.agreement_id || 'DEFAULT'} · Verify: <b>${d.verification_status}</b></div>
-          <div class="msg-box" style="margin-bottom:6px;">Holds: ${(r.holds || []).join('; ') || 'None'}\nViolations: ${(r.violations || []).join('; ') || 'None'}</div>
-          <div style="font-size:11px; color:var(--muted); margin-bottom:3px;">To Shopkeeper:</div>
-          <div class="msg-box" style="margin-bottom:6px;">${d.buyer_message || d.clarification_question || '—'}</div>
-          <div style="font-size:11px; color:var(--muted); margin-bottom:3px;">To Vendor Contact:</div>
-          <div class="msg-box">${d.supplier_message || '—'}</div>
-        </div>
+  <!-- Chart Tooltip -->
+  <div class="chart-tooltip" id="chart-tooltip"></div>
 
-        <div class="card">
-          <h3>Audit Trail &amp; Structured JSON</h3>
-          ${(d.actions || []).map(a => `
-            <div class="log-entry">
-              <b>${a.action_type}</b> · ${a.approval_status} · ${a.execution_status} · Ref: <b>${a.external_ref || 'Pending'}</b>
-            </div>
-          `).join('')}
-          ${(d.audit_logs || []).map(l => `
-            <div class="log-entry">
-              <b>${l.step_name}</b> → ${l.decision}
-              <pre>${JSON.stringify(l.details, null, 2)}</pre>
-            </div>
-          `).join('')}
-          <details style="margin-top:8px;">
-            <summary style="cursor:pointer; font-size:11.5px; color:var(--accent); font-weight:600;">View Structured JSON Output</summary>
-            <div class="log-entry" style="margin-top:6px;">
-              <pre>${JSON.stringify({
-                id: d.id, status: d.status, category: d.category, vendor: d.vendor_name,
-                routed_contact: d.routed_contact, invoice_number: d.invoice_number,
-                product_sku: d.product_sku, match_confidence: d.match_confidence,
-                findings: d.findings, rule_evaluation: d.rule_evaluation,
-                proposed_resolution: d.proposed_resolution, verification_status: d.verification_status
-              }, null, 2)}</pre>
-            </div>
-          </details>
-        </div>
-      `;
-    }
+  <!-- Reusable Modal -->
+  <div class="modal-backdrop" id="modal-backdrop" onclick="if(event.target===this) closeModal()">
+    <div class="modal-card" id="modal-card"></div>
+  </div>
 
-    async function sendChatMessage(ev) {
-      ev.preventDefault();
-      if (!selectedVendorId) return;
-      const senderType = document.getElementById('chat_sender_type').value;
-      const fd = new FormData();
-      fd.append('sender_type', senderType);
-      fd.append('input_format', document.getElementById('chat_format').value);
-      fd.append('raw_input', document.getElementById('chat_input').value);
-      if (selectedContactId) fd.append('contact_id', selectedContactId);
-      if (senderType === 'vendor_contact' && selectedDisputeId) fd.append('dispute_id', selectedDisputeId);
-      const sampleFile = document.getElementById('chat_sample_file').value;
-      if (sampleFile) fd.append('sample_file', sampleFile);
-      const file = document.getElementById('chat_file').files[0];
-      if (file) fd.append('file', file);
+  <!-- Persistent Floating AI Assistant -->
+  <button class="ai-launcher" id="ai-launcher" type="button" onclick="openAiPanel()" aria-label="Open AI Business Assistant">
+    <i data-lucide="bot" width="18" height="18"></i>
+    <span>AI Copilot</span>
+    <span class="ai-launcher-badge" id="ai-launcher-badge" style="display:none;">0</span>
+  </button>
 
-      const res = await fetch(`/api/chats/${selectedVendorId}/send`, { method: 'POST', body: fd });
-      const created = await res.json();
-      selectedDisputeId = created.id;
-      document.getElementById('chat_input').value = '';
-      document.getElementById('chat_file').value = '';
-      document.getElementById('chat_sample_file').value = '';
-      await loadShopAndVendors();
-    }
+  <section class="ai-panel" id="ai-panel" aria-label="Floating AI Assistant">
+    <div class="ai-header">
+      <div class="ai-header-title">
+        <i data-lucide="sparkles" width="16" height="16"></i>
+        <span>VyaparLedger AI Copilot</span>
+      </div>
+      <div class="ai-header-actions">
+        <button type="button" onclick="toggleAiExpand()" title="Expand / Restore workspace" aria-label="Expand chat">
+          <i data-lucide="maximize-2" width="14" height="14"></i>
+        </button>
+        <button type="button" onclick="toggleAiMinimize()" title="Minimize" aria-label="Minimize chat">
+          <i data-lucide="minus" width="14" height="14"></i>
+        </button>
+        <button type="button" onclick="closeAiPanel()" title="Close" aria-label="Close chat">
+          <i data-lucide="x" width="14" height="14"></i>
+        </button>
+      </div>
+    </div>
 
-    async function approveDispute(disputeId, decision, chosenAction = null) {
-      await fetch(`/api/disputes/${disputeId}/approve`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ decision, approver_name: 'Karthik (Shopkeeper)', chosen_action_type: chosenAction }),
-      });
-      await loadShopAndVendors();
-    }
+    <div class="ai-context-bar" id="ai-context-bar" style="display:none;">
+      <span id="ai-context-label">Context: None</span>
+      <button type="button" class="ai-context-clear" onclick="clearAiContext()" title="Clear context">&times; Clear</button>
+    </div>
 
-    async function runDemo(num) {
-      const res = await fetch(`/api/demo/${num}`, { method: 'POST' });
-      const d = await res.json();
-      if (d.vendor_id) selectedVendorId = d.vendor_id;
-      if (d.contact_id) selectedContactId = d.contact_id;
-      selectedDisputeId = d.id;
-      switchTab('wa');
-      await loadShopAndVendors();
-    }
+    <div class="ai-panel-body" id="ai-messages"></div>
 
-    async function resetDemo() {
-      await fetch('/api/reset', { method: 'POST' });
-      selectedVendorId = null;
-      selectedContactId = null;
-      selectedDisputeId = null;
-      await loadShopAndVendors();
-      await loadLedger();
-    }
+    <div class="ai-quick-bar" id="ai-quick-bar"></div>
 
-    function populateSetupDropdowns() {
-      const vOpts = vendorsData.map(v => `<option value="${v.id}">${v.name}</option>`).join('');
-      document.getElementById('nc_vendor').innerHTML = vOpts;
-      document.getElementById('nt_vendor').innerHTML = vOpts;
-    }
+    <form class="ai-composer" onsubmit="sendAiMessage(event)">
+      <div class="ai-attach-preview" id="ai-attach-preview">
+        <span id="ai-attach-name"></span>
+        <button type="button" style="border:none; background:transparent; cursor:pointer; color:var(--err); font-weight:700;" onclick="clearAiAttachment()">&times;</button>
+      </div>
+      <div class="ai-composer-row">
+        <input type="file" id="ai-file-input" style="display:none;" onchange="handleAiFileSelected(this)" />
+        <button class="icon-btn" type="button" onclick="document.getElementById('ai-file-input').click()" title="Attach invoice, receipt, or voice file">
+          <i data-lucide="paperclip" width="15" height="15"></i>
+        </button>
+        <select id="ai-sample-select" style="width:122px; font-size:11.5px; padding:6px;" onchange="handleAiSampleSelected(this)">
+          <option value="">Sample doc...</option>
+        </select>
+        <textarea id="ai-input" rows="1" placeholder="Ask about orders, payments, or challenge an AI conclusion..." onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); sendAiMessage(event);}"></textarea>
+        <button class="btn btn-ai" type="submit" id="ai-send-btn">
+          <i data-lucide="send" width="14" height="14"></i>
+        </button>
+      </div>
+    </form>
+  </section>
 
-    async function saveShopProfile(ev) {
-      ev.preventDefault();
-      await fetch('/api/shop', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          shop_name: document.getElementById('sp_name').value,
-          owner_name: document.getElementById('sp_owner').value,
-          phone: document.getElementById('sp_phone').value,
-          preferred_language: document.getElementById('sp_lang').value,
-          city: document.getElementById('sp_city').value,
-        }),
-      });
-      await loadShopAndVendors();
-      await loadLedger();
-    }
-
-    async function createVendor(ev) {
-      ev.preventDefault();
-      const res = await fetch('/api/vendors', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: document.getElementById('nv_name').value,
-          category: document.getElementById('nv_cat').value || 'Wholesale',
-          contact_name: document.getElementById('nv_cname').value,
-          role: document.getElementById('nv_role').value,
-          default_language: document.getElementById('nv_lang').value,
-          phone: document.getElementById('nv_phone').value || '+91-90000-00000',
-        }),
-      });
-      const created = await res.json();
-      selectedVendorId = created.id;
-      selectedContactId = created.contacts && created.contacts[0] ? created.contacts[0].id : null;
-      ev.target.reset();
-      await loadShopAndVendors();
-      await loadLedger();
-    }
-
-    async function createContact(ev) {
-      ev.preventDefault();
-      const vid = document.getElementById('nc_vendor').value;
-      await fetch(`/api/vendors/${vid}/contacts`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contact_name: document.getElementById('nc_name').value,
-          role: document.getElementById('nc_role').value,
-          preferred_language: document.getElementById('nc_lang').value,
-          phone: document.getElementById('nc_phone').value || '+91-90000-00000',
-        }),
-      });
-      ev.target.reset();
-      await loadShopAndVendors();
-      await loadLedger();
-    }
-
-    async function createProduct(ev) {
-      ev.preventDefault();
-      await fetch('/api/products', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          canonical_name: document.getElementById('np_name').value,
-          unit_price_inr: document.getElementById('np_price').value,
-          aliases: document.getElementById('np_aliases').value,
-        }),
-      });
-      ev.target.reset();
-      await loadLedger();
-    }
-
-    async function createTransaction(ev) {
-      ev.preventDefault();
-      await fetch('/api/transactions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          vendor_id: document.getElementById('nt_vendor').value,
-          product_sku: document.getElementById('nt_sku').value,
-          invoice_number: document.getElementById('nt_inv').value || undefined,
-          qty: document.getElementById('nt_qty').value,
-          unit_price_inr: document.getElementById('nt_price').value,
-        }),
-      });
-      ev.target.reset();
-      await loadLedger();
-    }
-
-    async function loadLedger() {
-      const res = await fetch('/api/records');
-      const d = await res.json();
-      document.getElementById('nt_sku').innerHTML = (d.products || []).map(p => `<option value="${p.sku}">${p.sku} · ${p.canonical_name}</option>`).join('');
-      const tbl = (title, cols, rows) => `
-        <h4 style="margin:12px 0 5px 0; font-size:12.5px; color:var(--accent);">${title}</h4>
-        <table>
-          <thead><tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr></thead>
-          <tbody>${rows.map(r => `<tr>${cols.map(c => `<td>${typeof r[c] === 'object' ? JSON.stringify(r[c]) : (r[c] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody>
-        </table>
-      `;
-      const flatContacts = [];
-      (d.vendors || []).forEach(v => (v.contacts || []).forEach(c => flatContacts.push({ vendor: v.name, ...c })));
-      document.getElementById('ledger-content').innerHTML =
-        tbl('Vendors & Role Contacts', ['vendor', 'contact_name', 'role', 'phone', 'preferred_language', 'handles_categories'], flatContacts) +
-        tbl('Products & Aliases', ['sku', 'canonical_name', 'unit_price_inr', 'aliases'], d.products || []) +
-        tbl('Purchase Orders', ['po_number', 'vendor_id', 'raw_product_name', 'ordered_qty', 'total_amount_inr'], d.purchase_orders || []) +
-        tbl('Invoices', ['invoice_number', 'po_number', 'vendor_id', 'raw_product_name', 'invoiced_qty', 'total_amount_inr', 'status'], d.invoices || []) +
-        tbl('Deliveries', ['delivery_id', 'invoice_number', 'delivered_qty', 'condition', 'signed_by'], d.deliveries || []) +
-        tbl('Payments', ['payment_id', 'invoice_number', 'amount_inr', 'method', 'utr_reference', 'status'], d.payments || []);
-    }
-
-    function switchTab(tab) {
-      document.getElementById('tab-wa').style.display = tab === 'wa' ? 'grid' : 'none';
-      document.getElementById('tab-setup').style.display = tab === 'setup' ? 'block' : 'none';
-      document.getElementById('tab-wa-btn').classList.toggle('active', tab === 'wa');
-      document.getElementById('tab-setup-btn').classList.toggle('active', tab === 'setup');
-      if (tab === 'setup') loadLedger();
-    }
-
-    loadHealth();
-    loadFixtures();
-    loadShopAndVendors();
-  </script>
+  <script src="/static/app.js"></script>
 </body>
 </html>

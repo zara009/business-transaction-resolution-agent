@@ -8,7 +8,7 @@ from typing import Optional
 from pydantic import BaseModel, Field
 
 from app.agent.llm import invoke_structured_llm
-from app.sie.language import normalize_tamil_hints
+from app.sie.language import normalize_spoken_tamil_quantities, normalize_tamil_hints
 from app.sie.sie_client import sie_client
 
 
@@ -39,16 +39,16 @@ class ExtractedEntities(BaseModel):
 KNOWN_PARTIES = [
     ("Sri Stores", ["sri stores", "ஸ்ரீ ஸ்டோர்ஸ்"]),
     ("ABC Distributors", ["abc distributors", "abc", "ஏபிசி"]),
-    ("Kaveri FMCG Wholesale", ["kaveri fmcg", "kaveri", "காவேரி"]),
+    ("Kaveri FMCG Wholesale", ["kaveri fmcg", "kaveri", "காவேரி", "காவெரி"]),
     ("Surya Dairy & Beverages", ["surya dairy", "surya", "சூர்யா"]),
 ]
 
 KNOWN_PRODUCT_PATTERNS = [
     r"(mag+i+\s*(?:12\s*pcs|family\s*pac?k|carton|box|noodles)?)",
-    r"(மேகி(?:\s*பாக்ஸ்|\s*பெட்டி|\s*நூடுல்ஸ்)?)",
+    r"(மேகி(?:\s*பாக்ஸ்|\s*பெட்டி|\s*நூடுல்ஸ்)?|மாகி)",
     r"(aashirva+d\s*atta(?:\s*5\s*kg)?|ashirvad\s*atta|ஆசீர்வாத்\s*ஆட்டா|கோதுமை\s*மாவு)",
-    r"(tata\s*salt(?:\s*1\s*kg|\s*carton)?|டாடா\s*உப்பு)",
-    r"(parle[\s-]*g(?:\s*gold|\s*biscuit|\s*case)?|பார்லே\s*ஜி)",
+    r"(tata\s*salt(?:\s*1\s*kg|\s*carton)?|டாடா\s*உப்பு|டாட்டாவுப்)",
+    r"(parle[\s-]*g(?:\s*gold|\s*biscuit|\s*case)?|பார்லே\s*ஜி|பார்லேஜி|பார்லைசி)",
     r"(surya\s*milk(?:\s*crate)?|milk\s*crate|பால்\s*கிரேட்)",
 ]
 
@@ -57,9 +57,9 @@ def _regex_extract(text: str, role: str = "buyer") -> ExtractedEntities:
     glossed = normalize_tamil_hints(text)
     lower = glossed.lower()
 
-    inv_match = re.search(r"\b(INV[-_]?\d+)\b", text, re.IGNORECASE)
-    po_match = re.search(r"\b(PO[-_]?\d+)\b", text, re.IGNORECASE)
-    utr_match = re.search(r"\b(UPI[A-Z0-9]{6,}|UTR[A-Z0-9]{4,})\b", text, re.IGNORECASE)
+    inv_match = re.search(r"\b(INV[-_]?\d+)\b", glossed, re.IGNORECASE)
+    po_match = re.search(r"\b(PO[-_]?\d+)\b", glossed, re.IGNORECASE)
+    utr_match = re.search(r"\b(UPI[A-Z0-9]{6,}|UTR[A-Z0-9]{4,})\b", glossed, re.IGNORECASE)
 
     invoice_number = inv_match.group(1).upper().replace("_", "-") if inv_match else None
     po_number = po_match.group(1).upper().replace("_", "-") if po_match else None
@@ -75,19 +75,26 @@ def _regex_extract(text: str, role: str = "buyer") -> ExtractedEntities:
                 counterparty_name = canonical
 
     product_raw = None
+    earliest_pos: int | None = None
     for pat in KNOWN_PRODUCT_PATTERNS:
         m = re.search(pat, text, re.IGNORECASE)
-        if m:
+        if m and (earliest_pos is None or m.start() < earliest_pos):
+            earliest_pos = m.start()
             product_raw = m.group(1).strip()
-            break
 
     # Extract quantities tied to ordered / invoiced / delivered / shortage / received
+    qty_text = normalize_spoken_tamil_quantities(text).lower()
     ordered_qty = None
     invoiced_qty = None
     delivered_qty = None
     shortage_qty = None
 
     m_ord = re.search(r"(?:order(?:ed)?|po)\b[^\d.!,\n]{0,18}(\d+(?:\.\d+)?)", lower)
+    if not m_ord:
+        m_ord = re.search(
+            r"(\d+(?:\.\d+)?)\s*(?:boxes?|bags?|packs?|packets?|cartons?|pcs|பாக்ஸ்|பாக்கேட்|பெட்டி)?\s*(?:மேகி|மாகி|ஆட்டா|உப்பு|பார்லே)?\s*(?:ஆடர்|order(?:ed)?)",
+            qty_text,
+        )
     if m_ord:
         ordered_qty = float(m_ord.group(1))
 
@@ -95,23 +102,23 @@ def _regex_extract(text: str, role: str = "buyer") -> ExtractedEntities:
     if m_inv:
         invoiced_qty = float(m_inv.group(1))
 
-    m_del_rev = re.search(
-        r"(\d+(?:\.\d+)?)\s*(?:boxes?|bags?|cartons?|pcs|பாக்ஸ்|பெட்டி)?\s*(?:only\s*|மட்டும்\s*)?(?:delivered|received|வந்தது|கிடைத்தது)",
-        lower,
-    )
-    if m_del_rev:
-        delivered_qty = float(m_del_rev.group(1))
+    m_del = re.search(r"(?:deliver(?:ed)?|receiv(?:ed)?|got)\b[^\d.!,\n]{0,18}(\d+(?:\.\d+)?)", lower)
+    if m_del:
+        delivered_qty = float(m_del.group(1))
     else:
-        m_del = re.search(r"(?:deliver(?:ed)?|receiv(?:ed)?|got)\b[^\d.!,\n]{0,18}(\d+(?:\.\d+)?)", lower)
-        if m_del:
-            delivered_qty = float(m_del.group(1))
+        m_del_rev = re.search(
+            r"(\d+(?:\.\d+)?)[ \t]*(?:boxes?|bags?|packs?|packets?|cartons?|pcs|பாக்ஸ்|பாக்கேட்|பெட்டி)?[ \t]*(?:only[ \t]*|மட்டும்[ \t]*|மட்டும்தான்[ \t]*|மாட்டும்தா[ \t]*)?(?:delivered|received|வந்தது|கிடைத்தது|வந்திருக்கு)",
+            qty_text,
+        )
+        if m_del_rev:
+            delivered_qty = float(m_del_rev.group(1))
 
     m_short = re.search(
-        r"(\d+(?:\.\d+)?)\s*(?:boxes?|bags?|cartons?|pcs|பாக்ஸ்|பெட்டி)?\s*(?:short(?:age)?|missing|less|குறைவு|குறைவாக)",
-        lower,
+        r"(\d+(?:\.\d+)?)[ \t]*(?:boxes?|bags?|packs?|packets?|cartons?|pcs|பாக்ஸ்|பாக்கேட்|பெட்டி)?[ \t]*(?:short(?:age)?|missing|less|குறைவு|குறைவாக|குறைவாருக்கு)",
+        qty_text,
     )
     if not m_short:
-        m_short = re.search(r"(?:short(?:age)?|missing|less|குறைவு|குறைவாக)\b[^\d.!,\n]{0,18}(\d+(?:\.\d+)?)", lower)
+        m_short = re.search(r"(?:short(?:age)?|missing|less|குறைவு|குறைவாக|குறைவாருக்கு)\b[^\d.!,\n]{0,18}(\d+(?:\.\d+)?)", lower)
     if m_short:
         shortage_qty = float(m_short.group(1))
 

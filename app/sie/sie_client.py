@@ -102,7 +102,10 @@ class SuperlinkedSIEClient:
             "encode": settings.sie_encode_model,
             "score": settings.sie_score_model,
             "extract": settings.sie_extract_model,
-            "classify_and_guard": settings.sie_classify_model,
+            "classify": settings.sie_classify_model,
+            "guard": settings.sie_guard_model,
+            "audio": settings.sie_audio_model,
+            "vision": settings.sie_vision_model,
         }
         if not self.is_configured():
             return SIEStatus(
@@ -114,15 +117,18 @@ class SuperlinkedSIEClient:
             )
 
         reachable = False
-        try:
-            probe = requests.get(
-                f"{self.base_url}/health",
-                headers=self._headers(),
-                timeout=2.0,
-            )
-            reachable = probe.status_code < 500
-        except Exception:
-            reachable = False
+        for probe_path in ("/v1/models", "/health"):
+            try:
+                probe = requests.get(
+                    f"{self.base_url}{probe_path}",
+                    headers=self._headers(),
+                    timeout=3.0,
+                )
+                if probe.status_code == 200:
+                    reachable = True
+                    break
+            except Exception:
+                continue
 
         mode = "sie_sdk" if self._sdk_client is not None else "sie_rest"
         if not reachable and self.is_local_server():
@@ -158,11 +164,15 @@ class SuperlinkedSIEClient:
         )
         if not data:
             return None
-        raw_items = data.get("embeddings") or data.get("results") or data.get("data") or []
+        raw_items = data.get("items") or data.get("embeddings") or data.get("results") or data.get("data") or []
         vecs = []
         for item in raw_items:
             if isinstance(item, dict) and "dense" in item:
-                vecs.append(item["dense"])
+                dense = item["dense"]
+                if isinstance(dense, dict) and "values" in dense:
+                    vecs.append(dense["values"])
+                elif isinstance(dense, list):
+                    vecs.append(dense)
             elif isinstance(item, list):
                 vecs.append(item)
         if len(vecs) == len(texts):
@@ -238,14 +248,23 @@ class SuperlinkedSIEClient:
         data = self._post(
             "extract",
             target_model,
-            {"items": [{"id": "doc-0", "text": text}], "labels": labels},
+            {"items": [{"id": "doc-0", "text": text}], "params": {"labels": labels}},
         )
         if not data:
             return None
-        entities = data.get("entities")
-        if entities is None and isinstance(data.get("results"), list) and data["results"]:
-            entities = data["results"][0].get("entities")
-        return list(entities) if isinstance(entities, list) else None
+        out: list[dict[str, Any]] = []
+        if isinstance(data.get("items"), list) and data["items"]:
+            first = data["items"][0]
+            if isinstance(first.get("entities"), list):
+                out.extend(first["entities"])
+            if isinstance(first.get("classifications"), list):
+                out.extend(first["classifications"])
+        elif isinstance(data.get("entities"), list):
+            out.extend(data["entities"])
+        elif isinstance(data.get("results"), list) and data["results"]:
+            first = data["results"][0]
+            out.extend(first.get("entities") or first.get("classifications") or [])
+        return out or None
 
     def classify_dispute(self, text: str) -> Optional[tuple[str, float]]:
         """Use SIE Decide model (/v1/extract/fastino/GLiNER2.5-Decide) to classify dispute category."""
@@ -311,14 +330,14 @@ class SuperlinkedSIEClient:
                 "accusatory or threatening language",
                 "unauthorized financial transfer claim",
             ],
-            model=settings.sie_classify_model,
+            model=settings.sie_guard_model,
         )
         if sie_entities:
             sie_guard_used = True
             for ent in sie_entities:
                 lbl = str(ent.get("label", ""))
                 score = float(ent.get("score", 0.0))
-                if lbl != "polite neutral business update" and score >= 0.70:
+                if lbl != "polite neutral business update" and score >= 0.45:
                     flags.append(f"SIE_GUARD_FLAG: {lbl} ({score:.2f})")
 
         return {
@@ -327,6 +346,128 @@ class SuperlinkedSIEClient:
             "expected_language": expected_language,
             "flags": flags,
         }
+
+    def transcribe_audio(self, wav_path: str, language_hint: Optional[str] = None) -> Optional[str]:
+        """Transcribe real voice notes via SIE /v1/audio/transcriptions (openai/whisper-large-v3-turbo)."""
+        if not self.is_configured():
+            return None
+        url = f"{self.base_url}/v1/audio/transcriptions"
+        headers = {}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        try:
+            from pathlib import Path
+
+            p = Path(wav_path)
+            mime_map = {
+                ".wav": "audio/wav",
+                ".m4a": "audio/mp4",
+                ".mp4": "audio/mp4",
+                ".mp3": "audio/mpeg",
+                ".ogg": "audio/ogg",
+                ".webm": "audio/webm",
+            }
+            mime = mime_map.get(p.suffix.lower(), "application/octet-stream")
+            with open(wav_path, "rb") as f:
+                data: dict[str, str] = {"model": settings.sie_audio_model}
+                if language_hint:
+                    data["language"] = language_hint
+                resp = requests.post(
+                    url,
+                    files={"file": (p.name, f, mime)},
+                    data=data,
+                    headers=headers,
+                    timeout=20,
+                )
+            if resp.status_code >= 400:
+                return None
+            text = str(resp.json().get("text", "")).strip()
+            return text if len(text) >= 3 else None
+        except Exception:
+            return None
+
+    def ocr_vision(self, image_path: str) -> Optional[str]:
+        """Transcribe handwritten or printed receipt photos via SIE /v1/chat/completions (Qwen/Qwen3.5-4B)."""
+        if not self.is_configured():
+            return None
+        try:
+            import base64
+            import io
+            from PIL import Image
+
+            img = Image.open(image_path).convert("RGB")
+            img.thumbnail((1280, 1280))
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=88)
+            data_uri = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+            resp = requests.post(
+                f"{self.base_url}/v1/chat/completions",
+                json={
+                    "model": settings.sie_vision_model,
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": (
+                                        "Transcribe every visible line of this handwritten or printed business receipt/slip verbatim. "
+                                        "Do not guess missing text. If the image is blank or unreadable, reply with UNREADABLE."
+                                    ),
+                                },
+                                {"type": "image_url", "image_url": {"url": data_uri}},
+                            ],
+                        }
+                    ],
+                    "max_tokens": 300,
+                    "temperature": 0.0,
+                },
+                headers=self._headers(),
+                timeout=max(self.timeout, 20.0),
+            )
+            if resp.status_code >= 400:
+                return None
+            choices = resp.json().get("choices") or []
+            if not choices:
+                return None
+            content = str((choices[0].get("message") or {}).get("content", "")).strip()
+            if not content or "UNREADABLE" in content.upper():
+                return None
+            return content
+        except Exception:
+            return None
+
+    def chat_complete(
+        self,
+        messages: list[dict[str, str]],
+        max_tokens: int = 450,
+        temperature: float = 0.2,
+    ) -> Optional[str]:
+        """General text/reasoning completion via SIE /v1/chat/completions (Qwen/Qwen3.5-4B)."""
+        if not self.is_configured():
+            return None
+        try:
+            resp = requests.post(
+                f"{self.base_url}/v1/chat/completions",
+                json={
+                    "model": settings.sie_vision_model,
+                    "messages": messages,
+                    "max_tokens": max_tokens,
+                    "temperature": temperature,
+                },
+                headers=self._headers(),
+                timeout=max(self.timeout, 15.0),
+            )
+            if resp.status_code >= 400:
+                return None
+            choices = resp.json().get("choices") or []
+            if not choices:
+                return None
+            content = str((choices[0].get("message") or {}).get("content", "")).strip()
+            return content or None
+        except Exception:
+            return None
 
 
 sie_client = SuperlinkedSIEClient()

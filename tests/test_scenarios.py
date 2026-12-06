@@ -150,13 +150,13 @@ class TestResolutionScenarios(unittest.TestCase):
         fx_resp = client.get("/api/fixtures")
         self.assertEqual(fx_resp.status_code, 200)
         filenames = [f["filename"] for f in fx_resp.get_json()["fixtures"]]
-        self.assertIn("inv_1028_surya_dairy.pdf", filenames)
-        self.assertIn("damaged_goods_surya_1029.png", filenames)
+        self.assertIn("1000260304.pdf", filenames)
+        self.assertIn("1000260314.png", filenames)
 
         from app.web.server import _resolve_allowed_file
 
         self.assertIsNone(_resolve_allowed_file("app/config.py"))
-        self.assertIsNotNone(_resolve_allowed_file("sample_data/files/inv_1024_abc_distributors.pdf"))
+        self.assertIsNotNone(_resolve_allowed_file("sample_data/files/1000260301.pdf"))
 
     def test_pulled_synthetic_categories_price_damage_and_wrong_product(self) -> None:
         # 1. PDF invoice price discrepancy (INV-1028: ₹2050 billed vs ₹1800 PO -> 13.89% > 1% max variance)
@@ -196,26 +196,73 @@ class TestResolutionScenarios(unittest.TestCase):
         self.assertEqual(d_wrong["category"], "wrong_product")
         self.assertEqual(d_wrong["status"], "AWAITING_APPROVAL")
 
+        # 4. Spoken Tamil transcription normalization for live voice note (1000260343.m4a)
+        from app.sie.extractor import extract_transaction_entities
+
+        spoken_ta = (
+            "வணக்கம் காவெரி இன்வாயிஸ் நம்பர் ஆரைத்தி முப்பது "
+            "அந்த பிள்ள பார்லைசி விஸ்கேட்ட ஆடரு செய்தும் அனா தவரா இருக்கு பொருவில்லாம் "
+            "அத்த டாட்டாவுப் போனைப் பிறிக்குங்க"
+        )
+        ent = extract_transaction_entities(spoken_ta)
+        self.assertEqual(ent.party_name, "Kaveri FMCG Wholesale")
+        self.assertEqual(ent.invoice_number, "INV-1030")
+        self.assertEqual(ent.product_raw, "பார்லைசி")
+        self.assertEqual(ent.claim_type, "wrong_product")
+
+        # 5. Spoken Tamil transcription normalization for shopkeeper -> ABC Distributors (1000260345.m4a)
+        spoken_maggi = (
+            "விடாக்கும் இன்வாயிஸ் நம்பர் ஆயிரத்து இருபத்தி நாளு அதில் பத்து பாக்கேட் மாகி "
+            "ஆடர் பண்ணும் அன்னா எட்டு பாக்கேட் மாட்டும்தா வந்திருக்கு ரெண்டு பாக்கேட் குறைவாருக்கு பாருங்க"
+        )
+        ent_maggi = extract_transaction_entities(spoken_maggi)
+        self.assertEqual(ent_maggi.invoice_number, "INV-1024")
+        self.assertEqual(ent_maggi.product_raw, "மாகி")
+        self.assertEqual(ent_maggi.ordered_qty, 10.0)
+        self.assertEqual(ent_maggi.delivered_qty, 8.0)
+        self.assertEqual(ent_maggi.shortage_qty, 2.0)
+        self.assertEqual(ent_maggi.claim_type, "quantity_mismatch")
+
     def test_superlinked_sie_primitives_and_guard(self) -> None:
         def fake_post(primitive, model, payload):
             if primitive == "extract" and "Decide" in model:
-                if "polite neutral business update" in payload.get("labels", []):
-                    return {"entities": [{"label": "polite neutral business update", "text": "ok", "score": 0.95}]}
-                return {"entities": [{"label": "quantity mismatch shortage", "text": "short", "score": 0.91}]}
+                labels = (payload.get("params") or {}).get("labels") or []
+                if "polite neutral business update" in labels:
+                    return {
+                        "items": [
+                            {
+                                "entities": [],
+                                "classifications": [{"label": "polite neutral business update", "score": 0.95}],
+                            }
+                        ]
+                    }
+                return {
+                    "items": [
+                        {
+                            "entities": [],
+                            "classifications": [{"label": "quantity mismatch shortage", "score": 0.91}],
+                        }
+                    ]
+                }
             if primitive == "extract":
                 return {
-                    "entities": [
-                        {"label": "company or store", "text": "Sri Stores", "score": 0.92},
-                        {"label": "product item", "text": "Maggi", "score": 0.89},
+                    "items": [
+                        {
+                            "entities": [
+                                {"label": "company or store", "text": "Sri Stores", "score": 0.92},
+                                {"label": "product item", "text": "Maggi", "score": 0.89},
+                            ],
+                            "classifications": [],
+                        }
                     ]
                 }
             if primitive == "encode":
                 n = len(payload["items"])
-                return {"embeddings": [{"dense": [0.1, 0.2, 0.3, 0.4]} for _ in range(n)]}
+                return {"items": [{"dense": {"dims": 4, "values": [0.1, 0.2, 0.3, 0.4]}} for _ in range(n)]}
             if primitive == "score":
                 return {
                     "scores": [
-                        {"item_id": item["id"], "score": 2.5 if "maggi" in item["text"].lower() else -2.0, "rank": idx}
+                        {"item_id": item["id"], "score": 0.99 if "maggi" in item["text"].lower() else 0.01, "rank": idx}
                         for idx, item in enumerate(payload["items"])
                     ]
                 }
@@ -237,6 +284,86 @@ class TestResolutionScenarios(unittest.TestCase):
             guard_logs = [l for l in dispute["audit_logs"] if l["step_name"] == "communicate"]
             self.assertTrue(guard_logs)
             self.assertEqual(guard_logs[0]["details"]["buyer_guard"]["engine"], "sie_guard+policy")
+
+    def test_saas_ui_routes_and_floating_assistant_modes_and_challenge(self) -> None:
+        client = flask_app.test_client()
+        self.assertEqual(client.get("/").status_code, 200)
+        self.assertEqual(client.get("/static/styles.css").status_code, 200)
+        self.assertEqual(client.get("/static/app.js").status_code, 200)
+
+        # Auto-intent routing without requiring user to select mode
+        auto_gen = client.post(
+            "/api/assistant/chat",
+            json={"mode": "auto", "message": "What is a credit note?"},
+        )
+        self.assertEqual(auto_gen.status_code, 200)
+        self.assertEqual(auto_gen.get_json()["mode"], "general")
+
+        auto_biz = client.post(
+            "/api/assistant/chat",
+            json={
+                "mode": "auto",
+                "context": {"invoice_number": "INV-1024", "po_number": "PO-501"},
+                "message": "Have I paid for this invoice?",
+            },
+        )
+        self.assertEqual(auto_biz.status_code, 200)
+        self.assertEqual(auto_biz.get_json()["mode"], "business")
+
+        # Mode B: General AI Assistant
+        gen = client.post(
+            "/api/assistant/chat",
+            json={"mode": "general", "message": "Explain what three-way matching means."},
+        )
+        self.assertEqual(gen.status_code, 200)
+        gen_data = gen.get_json()
+        self.assertEqual(gen_data["mode"], "general")
+        self.assertTrue(gen_data["answer"])
+
+        # Mode A: Business Context Q&A
+        biz = client.post(
+            "/api/assistant/chat",
+            json={
+                "mode": "business",
+                "context": {"invoice_number": "INV-1024", "po_number": "PO-501"},
+                "message": "Have I paid for this invoice?",
+            },
+        )
+        self.assertEqual(biz.status_code, 200)
+        self.assertEqual(biz.get_json()["mode"], "business")
+        self.assertIn("INV-1024", biz.get_json()["answer"])
+
+        # Critical Scenario: Shopkeeper challenges an earlier AI conclusion
+        ch = client.post(
+            "/api/assistant/chat",
+            json={
+                "mode": "business",
+                "context": {"invoice_number": "INV-1024", "po_number": "PO-501"},
+                "message": "Your system says everything is correct, but the supplier delivered two damaged units. I cannot accept this.",
+            },
+        )
+        self.assertEqual(ch.status_code, 200)
+        ch_data = ch.get_json()
+        self.assertEqual(ch_data["intent"], "challenge_reassessment")
+        self.assertIn("challenge_card", ch_data)
+        self.assertTrue(ch_data["challenge_card"]["requires_approval"])
+        self.assertIsNone(ch_data["dispute"])  # Never silently mutates before confirmation or evidence
+
+        # Mock vendor messaging endpoint (uses stored vendor contact phone without external API calls)
+        msg_resp = client.post(
+            "/api/messages/mock-send",
+            json={
+                "vendor_id": "VND-ABC",
+                "contact_id": "CNT-ABC-SUPPLY",
+                "message": "Please send replacement for 2 missing Maggi boxes on INV-1024.",
+            },
+        )
+        self.assertEqual(msg_resp.status_code, 201)
+        msg_data = msg_resp.get_json()
+        self.assertEqual(msg_data["mode"], "mock_api")
+        self.assertEqual(msg_data["status"], "sent")
+        self.assertIn("+91-", msg_data["recipient_phone"])
+        self.assertEqual(msg_data["mock_receipt"]["api"], "mock_whatsapp.messages.send")
 
 
 if __name__ == "__main__":

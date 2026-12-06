@@ -141,7 +141,8 @@ def match_product(db: Session, raw_product: str) -> Optional[ProductMatch]:
             fuzzy_score = max(fuzzy_score, 0.94)
 
         if embed_scores is not None and rerank_scores is not None and str(idx) in rerank_scores:
-            rerank_norm = float(1.0 / (1.0 + np.exp(-rerank_scores[str(idx)])))
+            raw_rr = float(rerank_scores[str(idx)])
+            rerank_norm = raw_rr if 0.0 <= raw_rr <= 1.0 else float(1.0 / (1.0 + np.exp(-raw_rr)))
             combined = 0.40 * fuzzy_score + 0.20 * tfidf_score + 0.20 * float(embed_scores[idx]) + 0.20 * rerank_norm
             method = f"rapidfuzz+tfidf+{embed_source}+sie_score"
         elif embed_scores is not None:

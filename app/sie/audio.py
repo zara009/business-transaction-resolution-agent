@@ -84,7 +84,24 @@ def transcribe_audio(audio_path: str | Path, language_hint: Optional[str] = None
             if not ok:
                 wav_path = path
 
-        # 2. Try faster-whisper (best local open-source multilingual ASR for Tamil + English)
+        # 2. Try Superlinked SIE Serverless Whisper (openai/whisper-large-v3-turbo) for Tamil & English
+        try:
+            from app.sie.sie_client import sie_client
+            from app.sie.language import detect_language
+
+            sie_text = sie_client.transcribe_audio(str(wav_path), language_hint=language_hint)
+            if sie_text:
+                return AudioTranscriptionResult(
+                    text=sie_text,
+                    language=language_hint or detect_language(sie_text),
+                    engine="sie_whisper_large_v3_turbo",
+                    confidence=0.92,
+                    success=True,
+                )
+        except Exception:
+            pass
+
+        # 3. Try faster-whisper (local CTranslate2 Whisper model, supports Tamil & English)
         try:
             from faster_whisper import WhisperModel
 

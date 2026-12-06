@@ -12,12 +12,57 @@ from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
 
 
-def generate_all_fixtures(output_dir: str | Path | None = None) -> dict[str, str]:
+def generate_all_fixtures(output_dir: str | Path | None = None, force: bool = False) -> dict[str, str]:
     base = Path(output_dir) if output_dir else Path(__file__).resolve().parent / "files"
     base.mkdir(parents=True, exist_ok=True)
 
+    inv_1024_pdf = base / "1000260301.pdf"
+    inv_1025_pdf = base / "1000260302.pdf"
+    inv_1026_pdf = base / "1000260303.pdf"
+    inv_1028_pdf = base / "1000260304.pdf"
+    clear_img = base / "1000260311.png"
+    clear_1025_img = base / "1000260312.png"
+    blurry_img = base / "1000260313.png"
+    damaged_img = base / "1000260314.png"
+    upi_dup_img = base / "1000260321.png"
+    upi_single_img = base / "1000260322.png"
+    bank_csv = base / "1000260331.csv"
+    wav_shortage = base / "1000260341.wav"
+    wav_wrong = base / "1000260344.wav"
+
+    all_paths = [
+        inv_1024_pdf,
+        inv_1025_pdf,
+        inv_1026_pdf,
+        inv_1028_pdf,
+        clear_img,
+        clear_1025_img,
+        blurry_img,
+        damaged_img,
+        upi_dup_img,
+        upi_single_img,
+        bank_csv,
+        wav_shortage,
+        wav_wrong,
+    ]
+    if not force and all(p.exists() for p in all_paths):
+        return {
+            "invoice_pdf": str(inv_1024_pdf),
+            "invoice_1025_pdf": str(inv_1025_pdf),
+            "invoice_1026_pdf": str(inv_1026_pdf),
+            "invoice_1028_pdf": str(inv_1028_pdf),
+            "clear_receipt_image": str(clear_img),
+            "clear_1025_receipt_image": str(clear_1025_img),
+            "unreadable_receipt_image": str(blurry_img),
+            "damaged_goods_image": str(damaged_img),
+            "upi_duplicate_image": str(upi_dup_img),
+            "upi_single_receipt_image": str(upi_single_img),
+            "bank_statement_csv": str(bank_csv),
+            "tamil_voice_note": str(wav_shortage),
+            "tamil_wrong_product_voice": str(wav_wrong),
+        }
+
     # 1. PDF Invoices
-    inv_1024_pdf = base / "inv_1024_abc_distributors.pdf"
     _create_invoice_pdf(
         inv_1024_pdf,
         supplier="ABC DISTRIBUTORS",
@@ -32,7 +77,6 @@ def generate_all_fixtures(output_dir: str | Path | None = None) -> dict[str, str
         total_str="1200.00",
     )
 
-    inv_1025_pdf = base / "inv_1025_abc_distributors.pdf"
     _create_invoice_pdf(
         inv_1025_pdf,
         supplier="ABC DISTRIBUTORS",
@@ -47,7 +91,6 @@ def generate_all_fixtures(output_dir: str | Path | None = None) -> dict[str, str
         total_str="1440.00",
     )
 
-    inv_1026_pdf = base / "inv_1026_kaveri_fmcg.pdf"
     _create_invoice_pdf(
         inv_1026_pdf,
         supplier="KAVERI FMCG WHOLESALE",
@@ -63,7 +106,6 @@ def generate_all_fixtures(output_dir: str | Path | None = None) -> dict[str, str
     )
 
     # Price discrepancy invoice (PO-505 agreed ₹180/crate = ₹1800, invoice charges ₹205/crate = ₹2050)
-    inv_1028_pdf = base / "inv_1028_surya_dairy.pdf"
     _create_invoice_pdf(
         inv_1028_pdf,
         supplier="SURYA DAIRY & BEVERAGES",
@@ -79,7 +121,6 @@ def generate_all_fixtures(output_dir: str | Path | None = None) -> dict[str, str
     )
 
     # 2. Receipt, Damage & UPI Images
-    clear_img = base / "delivery_slip_1024_clear.png"
     _create_delivery_slip_image(
         clear_img,
         supplier="ABC DISTRIBUTORS",
@@ -91,7 +132,6 @@ def generate_all_fixtures(output_dir: str | Path | None = None) -> dict[str, str
         note="Note: 2 boxes pending in next van",
     )
 
-    clear_1025_img = base / "delivery_slip_1025_clear.png"
     _create_delivery_slip_image(
         clear_1025_img,
         supplier="ABC DISTRIBUTORS",
@@ -103,23 +143,20 @@ def generate_all_fixtures(output_dir: str | Path | None = None) -> dict[str, str
         note="Note: Short loaded at warehouse",
     )
 
-    blurry_img = base / "delivery_slip_unreadable.png"
     _create_unreadable_receipt(blurry_img)
 
-    damaged_img = base / "damaged_goods_surya_1029.png"
     _create_damaged_goods_image(damaged_img)
 
-    upi_dup_img = base / "upi_receipt_1026_dup.png"
     _create_upi_duplicate_image(upi_dup_img)
+    _create_upi_single_receipt_image(upi_single_img)
+    _create_bank_statement_csv(bank_csv)
 
     # 3. Tamil & Tanglish Voice Note Fixtures
-    wav_shortage = base / "complaint_sri_stores_ta.wav"
     _create_voice_note_fixture(
         wav_shortage,
         "வணக்கம், ஸ்ரீ ஸ்டோர்ஸ் பேசுகிறேன். INV-1024 பில்லில் 10 மேகி பாக்ஸ் ஆர்டர் செய்தோம், ஆனால் 8 பாக்ஸ் மட்டுமே வந்தது. 2 பாக்ஸ் குறைவு.",
     )
 
-    wav_wrong = base / "complaint_wrong_product_ta.wav"
     _create_voice_note_fixture(
         wav_wrong,
         "வணக்கம் காவேரி, INV-1030 பில்லில் பார்லே ஜி பிஸ்கட் ஆர்டர் செய்தோம், ஆனால் தவறான பொருள் டாடா உப்பு வந்துள்ளது.",
@@ -135,6 +172,8 @@ def generate_all_fixtures(output_dir: str | Path | None = None) -> dict[str, str
         "unreadable_receipt_image": str(blurry_img),
         "damaged_goods_image": str(damaged_img),
         "upi_duplicate_image": str(upi_dup_img),
+        "upi_single_receipt_image": str(upi_single_img),
+        "bank_statement_csv": str(bank_csv),
         "tamil_voice_note": str(wav_shortage),
         "tamil_wrong_product_voice": str(wav_wrong),
     }
@@ -276,6 +315,35 @@ def _create_voice_note_fixture(path: Path, transcript_text: str) -> None:
 
     sidecar = path.with_suffix(path.suffix + ".transcript.txt")
     sidecar.write_text(transcript_text, encoding="utf-8")
+
+
+def _create_upi_single_receipt_image(path: Path) -> None:
+    img = Image.new("RGB", (720, 420), color=(244, 252, 246))
+    draw = ImageDraw.Draw(img)
+    title_font = _load_font(25)
+    body_font = _load_font(20)
+
+    draw.rectangle([20, 20, 700, 400], outline=(22, 130, 60), width=3)
+    draw.text((40, 36), "UPI PAYMENT RECEIPT - HDFC BANK", fill=(16, 100, 45), font=title_font)
+    draw.line([(40, 78), (680, 78)], fill=(40, 150, 80), width=2)
+    draw.text((40, 105), "Status: SUCCESSFUL", fill=(16, 120, 45), font=body_font)
+    draw.text((40, 145), "Amount: Rs 1200.00", fill=(20, 20, 20), font=body_font)
+    draw.text((40, 185), "UTR: UPI550010271122", fill=(20, 20, 20), font=body_font)
+    draw.text((40, 225), "Payee: Kaveri FMCG Wholesale", fill=(20, 20, 20), font=body_font)
+    draw.text((40, 265), "Payer: Sri Stores | A/C: 123456789012", fill=(20, 20, 20), font=body_font)
+    draw.text((40, 305), "Ref: INV-1027 partial payment | Date: 05-12-2026", fill=(40, 40, 40), font=body_font)
+    img.save(path)
+
+
+def _create_bank_statement_csv(path: Path) -> None:
+    rows = [
+        "Date,Description,Debit,Credit,UTR,Counterparty,Balance,Status\n",
+        "05-12-2026,UPI/550010279999/Kaveri FMCG/INV-1027 partial,1200.00,0,UPI550010279999,Kaveri FMCG Wholesale,48800.00,Successful\n",
+        "05-12-2026,NEFT-Surya Dairy-INV-1028 balance,250.00,0,NEFT9988776655,Surya Dairy & Beverages,48550.00,Successful\n",
+        "06-12-2026,IMPS-ABC Distributors-FAILED ATTEMPT,1200.00,0,IMPS1122334455,ABC Distributors,48550.00,Failed\n",
+        "06-12-2026,UPI/9900112233/Unknown Logistics Freight,750.00,0,UPI9900112233,Unknown Logistics,47800.00,Successful\n",
+    ]
+    path.write_text("".join(rows), encoding="utf-8")
 
 
 if __name__ == "__main__":

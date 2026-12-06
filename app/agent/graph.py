@@ -435,6 +435,10 @@ def serialize_dispute(dispute_id: str) -> dict:
             "supplier_message": d.supplier_message,
             "clarification_question": d.clarification_question,
             "verification_status": d.verification_status,
+            "supplier_response": d.supplier_response,
+            "shopkeeper_notes": d.shopkeeper_notes,
+            "follow_up_at": d.follow_up_at.isoformat() if d.follow_up_at else None,
+            "resolution_date": d.resolution_date.isoformat() if d.resolution_date else None,
             "created_at": d.created_at.isoformat() if d.created_at else None,
             "updated_at": d.updated_at.isoformat() if d.updated_at else None,
             "evidence": [

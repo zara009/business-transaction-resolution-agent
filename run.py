@@ -93,8 +93,10 @@ def main() -> None:
     elif args.command == "demo":
         run_cli_demo()
     else:
+        from app.intelligence.scheduler import start_periodic_scheduler
         from app.web.server import app
 
+        start_periodic_scheduler(interval_seconds=90)
         app.run(host=args.host, port=args.port, debug=False)
 
 

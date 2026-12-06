@@ -27,12 +27,17 @@ from app.db.models import (
     VendorContact,
 )
 from app.db.seed import seed_database
+from app.intelligence.routes import intelligence_bp
+from app.intelligence.scheduler import run_serialized_scan, start_periodic_scheduler
+from app.payments.routes import payments_bp
 from app.sie.sie_client import sie_client
 from sample_data.generate_fixtures import generate_all_fixtures
 
 app = Flask(__name__, template_folder="templates")
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16 MB upload cap
 CORS(app)
+app.register_blueprint(payments_bp)
+app.register_blueprint(intelligence_bp)
 
 
 def _resolve_allowed_file(raw_path: str | None) -> str | None:
@@ -60,6 +65,9 @@ def list_fixtures():
         if not p.is_file() or p.name.endswith(".transcript.txt"):
             continue
         ext = p.suffix.lower()
+        # Hide synthetic audio tone files that rely on .transcript.txt sidecars so UI uses real user recordings
+        if ext in (".wav", ".mp3", ".ogg", ".m4a") and p.with_suffix(p.suffix + ".transcript.txt").exists():
+            continue
         fmt = "pdf" if ext == ".pdf" else ("audio" if ext in (".wav", ".mp3", ".ogg", ".m4a") else "image")
         items.append({"filename": p.name, "format": fmt})
     return jsonify({"fixtures": items})
@@ -71,6 +79,14 @@ def serve_sample_file(filename: str):
     files_dir = (settings.sample_dir / "files").resolve()
     safe_name = Path(filename).name
     return send_from_directory(str(files_dir), safe_name)
+
+
+@app.route("/api/upload-file/<path:filename>")
+def serve_upload_file(filename: str):
+    _ensure_bootstrapped()
+    up_dir = settings.upload_dir.resolve()
+    safe_name = Path(filename).name
+    return send_from_directory(str(up_dir), safe_name)
 
 
 def _ensure_bootstrapped() -> None:
@@ -367,6 +383,7 @@ def add_transaction_record():
                     status="completed",
                 )
             )
+    run_serialized_scan(trigger="mutation")
     return jsonify({"po_number": po_num, "invoice_number": inv_num, "total_amount_inr": total}), 201
 
 
@@ -602,6 +619,7 @@ def submit_dispute():
         vendor_id=vendor_id,
         contact_id=contact_id,
     )
+    run_serialized_scan(trigger="upload" if file_path else "mutation")
     return jsonify(res), 201
 
 
@@ -629,6 +647,7 @@ def add_evidence(dispute_id: str):
             file_path=file_path,
             dispute_id=dispute_id,
         )
+        run_serialized_scan(trigger="upload" if file_path else "mutation")
         return jsonify(res)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 404
@@ -647,6 +666,7 @@ def approve_dispute(dispute_id: str):
             approver_name=approver,
             chosen_action_type=action_type,
         )
+        run_serialized_scan(trigger="mutation")
         return jsonify(res)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
@@ -658,10 +678,12 @@ def run_demo_case(case_num: int):
     fixtures = generate_all_fixtures()
 
     if case_num == 1:
+        real_audio = settings.sample_dir / "files" / "1000260345.m4a"
+        audio_path = str(real_audio) if real_audio.exists() else fixtures["tamil_voice_note"]
         res = submit_dispute_input(
             input_format="audio",
             submitted_by="buyer",
-            file_path=fixtures["tamil_voice_note"],
+            file_path=audio_path,
             vendor_id="VND-ABC",
             contact_id="CNT-ABC-SUPPLY",
         )
@@ -716,4 +738,140 @@ def run_demo_case(case_num: int):
 def reset_demo():
     seed_database(force_reset=True)
     generate_all_fixtures()
+    run_serialized_scan(trigger="startup")
     return jsonify({"status": "reset_complete"})
+
+
+@app.route("/api/assistant/chat", methods=["POST"])
+def assistant_chat():
+    """Context-aware Floating AI Assistant endpoint (Mode A: Business Context, Mode B: General AI)."""
+    _ensure_bootstrapped()
+    import json
+    from app.agent.assistant import handle_assistant_message
+
+    if request.content_type and "multipart/form-data" in request.content_type:
+        message = request.form.get("message", "")
+        mode = request.form.get("mode", "auto")
+        language = request.form.get("language", "en")
+        action_hint = request.form.get("action_hint") or None
+        confirm_challenge = request.form.get("confirm_challenge", "false").lower() == "true"
+        raw_ctx = request.form.get("context") or "{}"
+        try:
+            context = json.loads(raw_ctx)
+        except Exception:
+            context = {}
+        uploaded = request.files.get("file")
+        sample_file = request.form.get("sample_file") or None
+        if uploaded and uploaded.filename:
+            file_path = _save_uploaded_file(uploaded)
+        elif sample_file:
+            file_path = _resolve_allowed_file(f"sample_data/files/{Path(sample_file).name}")
+        else:
+            file_path = None
+    else:
+        data = request.get_json(force=True) or {}
+        message = data.get("message", "")
+        mode = data.get("mode", "auto")
+        language = data.get("language", "en")
+        context = data.get("context") or {}
+        action_hint = data.get("action_hint")
+        confirm_challenge = bool(data.get("confirm_challenge", False))
+        sample_file = data.get("sample_file")
+        raw_fp = f"sample_data/files/{Path(sample_file).name}" if sample_file else data.get("file_path")
+        file_path = _resolve_allowed_file(raw_fp)
+
+    res = handle_assistant_message(
+        message=message,
+        mode=mode,
+        context=context,
+        language=language,
+        file_path=file_path,
+        action_hint=action_hint,
+        confirm_challenge=confirm_challenge,
+    )
+    return jsonify(res)
+
+
+@app.route("/api/messages/mock-send", methods=["POST"])
+def mock_send_vendor_message():
+    """Send a simulated message to a vendor contact's phone number via mock API (no external API calls)."""
+    _ensure_bootstrapped()
+    from app.actions.mock_apis import send_mock_whatsapp
+    from app.db.models import AuditLog
+
+    data = request.get_json(force=True) or {}
+    vendor_id = (data.get("vendor_id") or "").strip()
+    contact_id = (data.get("contact_id") or "").strip() or None
+    dispute_id = (data.get("dispute_id") or "").strip() or None
+    message = (data.get("message") or "").strip()
+    if not message:
+        return jsonify({"error": "Message body is required"}), 400
+
+    with get_session() as db:
+        cnt = None
+        if contact_id:
+            cnt = db.query(VendorContact).filter(VendorContact.id == contact_id).first()
+        if not cnt and vendor_id:
+            cnt = (
+                db.query(VendorContact)
+                .filter(VendorContact.vendor_id == vendor_id)
+                .order_by(VendorContact.is_primary.desc(), VendorContact.created_at.asc())
+                .first()
+            )
+        if not cnt and dispute_id:
+            disp = db.query(Dispute).filter(Dispute.id == dispute_id).first()
+            if disp:
+                vendor_id = vendor_id or (disp.vendor_id or "")
+                if disp.contact_id:
+                    cnt = db.query(VendorContact).filter(VendorContact.id == disp.contact_id).first()
+                elif vendor_id:
+                    cnt = (
+                        db.query(VendorContact)
+                        .filter(VendorContact.vendor_id == vendor_id)
+                        .order_by(VendorContact.is_primary.desc(), VendorContact.created_at.asc())
+                        .first()
+                    )
+
+        recipient_phone = cnt.phone if cnt else (data.get("phone") or "+91-90000-00000")
+        recipient_name = cnt.contact_name if cnt else "Vendor Contact"
+        recipient_role = cnt.role if cnt else "general"
+        lang = (cnt.preferred_language if cnt else None) or data.get("language") or "en"
+        target_vendor_id = (cnt.vendor_id if cnt else vendor_id) or None
+
+        mock_receipt = send_mock_whatsapp(recipient_phone, lang, message)
+
+        if target_vendor_id:
+            db.add(
+                ChatMessage(
+                    vendor_id=target_vendor_id,
+                    contact_id=cnt.id if cnt else None,
+                    dispute_id=dispute_id,
+                    sender_type="shopkeeper",
+                    message_type="outbound_mock",
+                    body=message,
+                    language=lang,
+                    sie_guard_status="passed",
+                )
+            )
+        if dispute_id:
+            db.add(
+                AuditLog(
+                    dispute_id=dispute_id,
+                    step_name="mock_vendor_message",
+                    actor="shopkeeper",
+                    decision="sent_via_mock_api",
+                    details={"to": recipient_phone, "recipient": recipient_name, "mock_receipt": mock_receipt},
+                )
+            )
+
+    return jsonify(
+        {
+            "status": "sent",
+            "mode": "mock_api",
+            "recipient_name": recipient_name,
+            "recipient_role": recipient_role,
+            "recipient_phone": recipient_phone,
+            "message": message,
+            "mock_receipt": mock_receipt,
+        }
+    ), 201

@@ -1,0 +1,5 @@
+Date,Description,Debit,Credit,UTR,Counterparty,Balance,Status
+05-12-2026,UPI/550010279999/Kaveri FMCG/INV-1027 partial,1200.00,0,UPI550010279999,Kaveri FMCG Wholesale,48800.00,Successful
+05-12-2026,NEFT-Surya Dairy-INV-1028 balance,250.00,0,NEFT9988776655,Surya Dairy & Beverages,48550.00,Successful
+06-12-2026,IMPS-ABC Distributors-FAILED ATTEMPT,1200.00,0,IMPS1122334455,ABC Distributors,48550.00,Failed
+06-12-2026,UPI/9900112233/Unknown Logistics Freight,750.00,0,UPI9900112233,Unknown Logistics,47800.00,Successful

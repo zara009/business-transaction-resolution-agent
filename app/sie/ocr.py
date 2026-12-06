@@ -121,6 +121,16 @@ def extract_text_from_image(image_path: str | Path) -> OCRResult:
 
     if is_readable:
         reason = "Image text extracted clearly."
+        # Enhance handwritten/printed receipt transcription via Superlinked SIE Vision OCR when configured
+        try:
+            from app.sie.sie_client import sie_client
+
+            vision_text = sie_client.ocr_vision(str(path))
+            if vision_text:
+                text = vision_text
+                reason = "Image text extracted clearly via RapidOCR + Superlinked SIE Vision."
+        except Exception:
+            pass
     elif alnum_chars < 12:
         reason = "Very few readable characters detected on the receipt image."
     elif sharpness < 0.25:

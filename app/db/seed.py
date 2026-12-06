@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 from app.db.database import get_session, init_db
 from app.db.models import (
     AuditLog,
@@ -9,32 +11,46 @@ from app.db.models import (
     DeliveryRecord,
     Dispute,
     DisputeEvidence,
+    Finding,
+    FindingHistory,
     Invoice,
+    PaymentAllocation,
+    PaymentAuditLog,
+    PaymentEvidence,
     PaymentTransaction,
     Product,
     PurchaseOrder,
     ResolutionAction,
+    ScanRun,
     ShopProfile,
     SupplierAgreement,
+    SupplierOrder,
     Vendor,
     VendorContact,
 )
 
 
 def seed_database(force_reset: bool = False) -> dict:
-    """Populate Shopkeeper profile, multi-role Vendors, pulled WhatsApp chats/files, Products, POs, Invoices, Deliveries, and Payments."""
+    """Populate Shopkeeper profile, multi-role Vendors, pulled WhatsApp chats/files, Products, POs, SOs, Invoices, Deliveries, and Payments."""
     init_db()
     with get_session() as db:
         if force_reset:
             for model in (
+                FindingHistory,
+                Finding,
+                ScanRun,
                 AuditLog,
                 ResolutionAction,
                 DisputeEvidence,
                 ChatMessage,
                 Dispute,
+                PaymentAuditLog,
+                PaymentAllocation,
                 PaymentTransaction,
+                PaymentEvidence,
                 DeliveryRecord,
                 Invoice,
+                SupplierOrder,
                 PurchaseOrder,
                 SupplierAgreement,
                 VendorContact,
@@ -193,6 +209,7 @@ def seed_database(force_reset: bool = False) -> dict:
                     "Magi family pak",
                     "Maggi 2-Min Masala Box",
                     "மேகி",
+                    "மாகி",
                     "மேகி பாக்ஸ்",
                     "மேகி நூடுல்ஸ்",
                 ],
@@ -234,6 +251,8 @@ def seed_database(force_reset: bool = False) -> dict:
                     "PARLE-G BISCUIT CASE",
                     "Parle G carton",
                     "பார்லே ஜி பிஸ்கட்",
+                    "பார்லைசி",
+                    "பார்லேஜி",
                 ],
             ),
             Product(
@@ -394,6 +413,90 @@ def seed_database(force_reset: bool = False) -> dict:
         ]
         db.add_all(pos)
 
+        now_dt = datetime.now(timezone.utc)
+        supplier_orders = [
+            SupplierOrder(
+                so_number="SO-601",
+                po_number="PO-501",
+                shop_id="SHOP-SRI",
+                vendor_id="VND-ABC",
+                product_sku="SKU-MAGGI-12",
+                confirmed_qty=10,
+                confirmed_unit_price_inr=120.0,
+                delivery_terms="Morning delivery",
+                confirmation_status="confirmed",
+            ),
+            SupplierOrder(
+                so_number="SO-602",
+                po_number="PO-502",
+                shop_id="SHOP-SRI",
+                vendor_id="VND-ABC",
+                product_sku="SKU-MAGGI-12",
+                confirmed_qty=12,
+                confirmed_unit_price_inr=120.0,
+                delivery_terms="Same-day urgent",
+                confirmation_status="confirmed",
+            ),
+            SupplierOrder(
+                so_number="SO-603",
+                po_number="PO-503",
+                shop_id="SHOP-SRI",
+                vendor_id="VND-KAV",
+                product_sku="SKU-ATTA-5KG",
+                confirmed_qty=10,
+                confirmed_unit_price_inr=240.0,
+                delivery_terms="Standard 24h",
+                confirmation_status="confirmed",
+            ),
+            SupplierOrder(
+                so_number="SO-604",
+                po_number="PO-504",
+                shop_id="SHOP-SRI",
+                vendor_id="VND-KAV",
+                product_sku="SKU-SALT-1KG",
+                confirmed_qty=5,
+                confirmed_unit_price_inr=480.0,
+                delivery_terms="Awaiting dispatch confirmation",
+                confirmation_status="unconfirmed",
+                notes="Supplier has not confirmed dispatch slot yet.",
+            ),
+            SupplierOrder(
+                so_number="SO-605",
+                po_number="PO-505",
+                shop_id="SHOP-SRI",
+                vendor_id="VND-SUR",
+                product_sku="SKU-DAIRY-CRATE",
+                confirmed_qty=10,
+                confirmed_unit_price_inr=205.0,
+                delivery_terms="Cold-chain morning",
+                confirmation_status="modified",
+                notes="Supplier revised unit rate from ₹180 to ₹205 on confirmation.",
+            ),
+            SupplierOrder(
+                so_number="SO-606",
+                po_number="PO-506",
+                shop_id="SHOP-SRI",
+                vendor_id="VND-SUR",
+                product_sku="SKU-DAIRY-CRATE",
+                confirmed_qty=8,
+                confirmed_unit_price_inr=180.0,
+                delivery_terms="Cold-chain morning",
+                confirmation_status="confirmed",
+            ),
+            SupplierOrder(
+                so_number="SO-607",
+                po_number="PO-507",
+                shop_id="SHOP-SRI",
+                vendor_id="VND-KAV",
+                product_sku="SKU-PARLE-G",
+                confirmed_qty=6,
+                confirmed_unit_price_inr=360.0,
+                delivery_terms="Standard 24h",
+                confirmation_status="confirmed",
+            ),
+        ]
+        db.add_all(supplier_orders)
+
         invoices = [
             Invoice(
                 invoice_number="INV-1024",
@@ -407,7 +510,9 @@ def seed_database(force_reset: bool = False) -> dict:
                 unit_price_inr=120.0,
                 total_amount_inr=1200.0,
                 status="issued",
-                pdf_path="sample_data/files/inv_1024_abc_distributors.pdf",
+                grn_status="partial",
+                payment_status="PAID",
+                pdf_path="sample_data/files/1000260301.pdf",
             ),
             Invoice(
                 invoice_number="INV-1025",
@@ -421,7 +526,9 @@ def seed_database(force_reset: bool = False) -> dict:
                 unit_price_inr=120.0,
                 total_amount_inr=1440.0,
                 status="issued",
-                pdf_path="sample_data/files/inv_1025_abc_distributors.pdf",
+                grn_status="partial",
+                payment_status="PAID",
+                pdf_path="sample_data/files/1000260302.pdf",
             ),
             Invoice(
                 invoice_number="INV-1026",
@@ -435,7 +542,9 @@ def seed_database(force_reset: bool = False) -> dict:
                 unit_price_inr=240.0,
                 total_amount_inr=2400.0,
                 status="issued",
-                pdf_path="sample_data/files/inv_1026_kaveri_fmcg.pdf",
+                grn_status="received",
+                payment_status="PAID",
+                pdf_path="sample_data/files/1000260303.pdf",
             ),
             Invoice(
                 invoice_number="INV-1027",
@@ -448,7 +557,10 @@ def seed_database(force_reset: bool = False) -> dict:
                 invoiced_qty=5,
                 unit_price_inr=480.0,
                 total_amount_inr=2400.0,
+                due_date=now_dt - timedelta(days=4),
                 status="issued",
+                grn_status="pending",
+                payment_status="UNPAID",
             ),
             Invoice(
                 invoice_number="INV-1028",
@@ -461,8 +573,11 @@ def seed_database(force_reset: bool = False) -> dict:
                 invoiced_qty=10,
                 unit_price_inr=205.0,
                 total_amount_inr=2050.0,
+                due_date=now_dt + timedelta(days=2),
                 status="issued",
-                pdf_path="sample_data/files/inv_1028_surya_dairy.pdf",
+                grn_status="pending",
+                payment_status="PARTIALLY_PAID",
+                pdf_path="sample_data/files/1000260304.pdf",
             ),
             Invoice(
                 invoice_number="INV-1029",
@@ -476,6 +591,8 @@ def seed_database(force_reset: bool = False) -> dict:
                 unit_price_inr=180.0,
                 total_amount_inr=1440.0,
                 status="issued",
+                grn_status="damaged",
+                payment_status="UNPAID",
             ),
             Invoice(
                 invoice_number="INV-1030",
@@ -489,6 +606,8 @@ def seed_database(force_reset: bool = False) -> dict:
                 unit_price_inr=360.0,
                 total_amount_inr=2160.0,
                 status="issued",
+                grn_status="wrong_product",
+                payment_status="UNPAID",
             ),
         ]
         db.add_all(invoices)
@@ -505,7 +624,7 @@ def seed_database(force_reset: bool = False) -> dict:
                 delivered_qty=8,
                 condition="partial",
                 signed_by="Karthik (Sri Stores)",
-                receipt_image_path="sample_data/files/delivery_slip_1024_clear.png",
+                receipt_image_path="sample_data/files/1000260311.png",
                 notes="Driver noted 2 boxes pending due to van capacity.",
             ),
             DeliveryRecord(
@@ -519,7 +638,7 @@ def seed_database(force_reset: bool = False) -> dict:
                 delivered_qty=9,
                 condition="partial",
                 signed_by="Karthik (Sri Stores)",
-                receipt_image_path="sample_data/files/delivery_slip_1025_clear.png",
+                receipt_image_path="sample_data/files/1000260312.png",
                 notes="Received 9 boxes instead of 12.",
             ),
             DeliveryRecord(
@@ -546,7 +665,7 @@ def seed_database(force_reset: bool = False) -> dict:
                 delivered_qty=8,
                 condition="damaged",
                 signed_by="Karthik (Sri Stores)",
-                receipt_image_path="sample_data/files/damaged_goods_surya_1029.png",
+                receipt_image_path="sample_data/files/1000260314.png",
                 notes="3 crates crushed & leaking during cold-chain transit.",
             ),
             DeliveryRecord(
@@ -574,6 +693,12 @@ def seed_database(force_reset: bool = False) -> dict:
                 amount_inr=1200.0,
                 method="UPI",
                 utr_reference="UPI433910248811",
+                payer_name="Sri Stores",
+                payee_name="ABC Distributors",
+                beneficiary_account_masked="****8811",
+                provider_bank="HDFC UPI",
+                source_type="seeded",
+                evidence_verified=True,
                 status="completed",
             ),
             PaymentTransaction(
@@ -584,6 +709,12 @@ def seed_database(force_reset: bool = False) -> dict:
                 amount_inr=1440.0,
                 method="UPI",
                 utr_reference="UPI433910259900",
+                payer_name="Sri Stores",
+                payee_name="ABC Distributors",
+                beneficiary_account_masked="****9900",
+                provider_bank="HDFC UPI",
+                source_type="seeded",
+                evidence_verified=True,
                 status="completed",
             ),
             PaymentTransaction(
@@ -594,6 +725,12 @@ def seed_database(force_reset: bool = False) -> dict:
                 amount_inr=2400.0,
                 method="UPI",
                 utr_reference="UPI433910260001",
+                payer_name="Sri Stores",
+                payee_name="Kaveri FMCG Wholesale",
+                beneficiary_account_masked="****0001",
+                provider_bank="SBI YONO UPI",
+                source_type="seeded",
+                evidence_verified=True,
                 status="completed",
             ),
             PaymentTransaction(
@@ -604,7 +741,15 @@ def seed_database(force_reset: bool = False) -> dict:
                 amount_inr=2400.0,
                 method="UPI",
                 utr_reference="UPI433910260002",
+                payer_name="Sri Stores",
+                payee_name="Kaveri FMCG Wholesale",
+                beneficiary_account_masked="****0002",
+                provider_bank="SBI YONO UPI",
+                source_type="seeded",
+                evidence_verified=True,
+                is_duplicate=True,
                 status="completed",
+                notes="Duplicate UPI charge for INV-1026.",
             ),
             PaymentTransaction(
                 payment_id="PAY-904",
@@ -614,10 +759,58 @@ def seed_database(force_reset: bool = False) -> dict:
                 amount_inr=1800.0,
                 method="UPI",
                 utr_reference="UPI433910281122",
+                payer_name="Sri Stores",
+                payee_name="Surya Dairy & Beverages",
+                beneficiary_account_masked="****1122",
+                provider_bank="ICICI UPI",
+                source_type="seeded",
+                evidence_verified=True,
                 status="completed",
+                notes="Partial payment against INV-1028 (INR 2050 billed vs INR 1800 PO).",
             ),
         ]
         db.add_all(payments)
+        db.flush()
+
+        allocations = [
+            PaymentAllocation(
+                payment_id="PAY-901",
+                invoice_number="INV-1024",
+                allocated_amount_inr=1200.0,
+                match_confidence=1.0,
+                match_method="seeded_exact",
+                status="confirmed",
+                confirmed_by="system_seed",
+            ),
+            PaymentAllocation(
+                payment_id="PAY-902",
+                invoice_number="INV-1025",
+                allocated_amount_inr=1440.0,
+                match_confidence=1.0,
+                match_method="seeded_exact",
+                status="confirmed",
+                confirmed_by="system_seed",
+            ),
+            PaymentAllocation(
+                payment_id="PAY-903A",
+                invoice_number="INV-1026",
+                allocated_amount_inr=2400.0,
+                match_confidence=1.0,
+                match_method="seeded_exact",
+                status="confirmed",
+                confirmed_by="system_seed",
+            ),
+            PaymentAllocation(
+                payment_id="PAY-904",
+                invoice_number="INV-1028",
+                allocated_amount_inr=1800.0,
+                match_confidence=1.0,
+                match_method="seeded_exact",
+                status="confirmed",
+                confirmed_by="system_seed",
+            ),
+        ]
+        db.add_all(allocations)
 
         # Pulled WhatsApp History across all 3 vendors & contacts (including PDFs & images)
         chats = [
@@ -645,7 +838,7 @@ def seed_database(force_reset: bool = False) -> dict:
                 sender_type="vendor_contact",
                 message_type="pdf",
                 body="Hi Sri Stores, attached Tax Invoice PDF INV-1024 (₹1,200) for PO-501.",
-                attachment_path="sample_data/files/inv_1024_abc_distributors.pdf",
+                attachment_path="sample_data/files/1000260301.pdf",
                 language="en",
             ),
             ChatMessage(
@@ -663,7 +856,16 @@ def seed_database(force_reset: bool = False) -> dict:
                 sender_type="vendor_contact",
                 message_type="image",
                 body="வணக்கம் ஸ்ரீ ஸ்டோர்ஸ், INV-1024 டெலிவரி ரசீது (DEL-801) இணைத்துள்ளோம்.",
-                attachment_path="sample_data/files/delivery_slip_1024_clear.png",
+                attachment_path="sample_data/files/1000260311.png",
+                language="ta",
+            ),
+            ChatMessage(
+                vendor_id="VND-ABC",
+                contact_id="CNT-ABC-SUPPLY",
+                sender_type="shopkeeper",
+                message_type="audio",
+                body="விடாக்கும் இன்வாயிஸ் நம்பர் ஆயிரத்து இருபத்தி நாளு அதில் பத்து பாக்கேட் மாகி ஆடர் பண்ணும் அன்னா எட்டு பாக்கேட் மாட்டும்தா வந்திருக்கு ரெண்டு பாக்கேட் குறைவாருக்கு பாருங்க",
+                attachment_path="sample_data/files/1000260345.m4a",
                 language="ta",
             ),
             # Kaveri FMCG - Sales (Senthil)
@@ -682,7 +884,7 @@ def seed_database(force_reset: bool = False) -> dict:
                 sender_type="vendor_contact",
                 message_type="pdf",
                 body="வணக்கம் ஸ்ரீ ஸ்டோர்ஸ், INV-1026 (Aashirvaad Atta 5kg x 10 = ₹2,400) பில் PDF அனுப்பியுள்ளோம்.",
-                attachment_path="sample_data/files/inv_1026_kaveri_fmcg.pdf",
+                attachment_path="sample_data/files/1000260303.pdf",
                 language="ta",
             ),
             ChatMessage(
@@ -691,7 +893,7 @@ def seed_database(force_reset: bool = False) -> dict:
                 sender_type="shopkeeper",
                 message_type="image",
                 body="Anitha, UPI statement shows INV-1026 paid twice (UPI433910260001 & UPI433910260002).",
-                attachment_path="sample_data/files/upi_receipt_1026_dup.png",
+                attachment_path="sample_data/files/1000260321.png",
                 language="en",
             ),
             # Kaveri FMCG - Supply (Arun)
@@ -701,7 +903,7 @@ def seed_database(force_reset: bool = False) -> dict:
                 sender_type="shopkeeper",
                 message_type="image",
                 body="Arun, driver gave this receipt for INV-1027 Tata Salt.",
-                attachment_path="sample_data/files/delivery_slip_unreadable.png",
+                attachment_path="sample_data/files/1000260313.png",
                 language="en",
             ),
             # Surya Dairy - Accounts (Deepa) & Supply (Vignesh)
@@ -711,7 +913,7 @@ def seed_database(force_reset: bool = False) -> dict:
                 sender_type="vendor_contact",
                 message_type="pdf",
                 body="Hi Sri Stores, sharing Invoice INV-1028 for PO-505 (10 Surya Milk Crates = ₹2,050).",
-                attachment_path="sample_data/files/inv_1028_surya_dairy.pdf",
+                attachment_path="sample_data/files/1000260304.pdf",
                 language="en",
             ),
             ChatMessage(
@@ -720,7 +922,7 @@ def seed_database(force_reset: bool = False) -> dict:
                 sender_type="shopkeeper",
                 message_type="image",
                 body="Vignesh, 3 milk crates arrived crushed and leaking on INV-1029 (photo attached).",
-                attachment_path="sample_data/files/damaged_goods_surya_1029.png",
+                attachment_path="sample_data/files/1000260314.png",
                 language="en",
             ),
         ]

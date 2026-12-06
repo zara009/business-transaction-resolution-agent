@@ -1,4 +1,4 @@
-"""SQLAlchemy ORM models for Shopkeeper, Multi-Role Vendors, WhatsApp Chat, and Disputes (SQLite)."""
+"""SQLAlchemy ORM models for Shopkeeper, Multi-Role Vendors, WhatsApp Chat, Disputes, and Payment Reconciliation."""
 
 from __future__ import annotations
 
@@ -118,8 +118,32 @@ class PurchaseOrder(Base):
     ordered_qty: Mapped[float] = mapped_column(Float, nullable=False)
     agreed_unit_price_inr: Mapped[float] = mapped_column(Float, nullable=False)
     total_amount_inr: Mapped[float] = mapped_column(Float, nullable=False)
+    discount_inr: Mapped[float] = mapped_column(Float, default=0.0)
+    delivery_terms: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    expected_delivery_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     source_channel: Mapped[str] = mapped_column(String(32), default="whatsapp")
     raw_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SupplierOrder(Base):
+    """Supplier Sales Order (SO) confirmation compared independently against Purchase Order."""
+
+    __tablename__ = "supplier_orders"
+
+    so_number: Mapped[str] = mapped_column(String(32), primary_key=True)
+    po_number: Mapped[Optional[str]] = mapped_column(ForeignKey("purchase_orders.po_number"), nullable=True)
+    shop_id: Mapped[str] = mapped_column(ForeignKey("shop_profile.id"), nullable=False)
+    vendor_id: Mapped[str] = mapped_column(ForeignKey("vendors.id"), nullable=False)
+    product_sku: Mapped[str] = mapped_column(ForeignKey("products.sku"), nullable=False)
+    confirmed_qty: Mapped[float] = mapped_column(Float, nullable=False)
+    confirmed_unit_price_inr: Mapped[float] = mapped_column(Float, nullable=False)
+    discount_inr: Mapped[float] = mapped_column(Float, default=0.0)
+    delivery_terms: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    confirmation_status: Mapped[str] = mapped_column(String(32), default="confirmed")
+    # confirmed | partial | modified | unconfirmed | rejected
+    promised_delivery_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -135,8 +159,17 @@ class Invoice(Base):
     raw_product_name: Mapped[str] = mapped_column(String(128), nullable=False)
     invoiced_qty: Mapped[float] = mapped_column(Float, nullable=False)
     unit_price_inr: Mapped[float] = mapped_column(Float, nullable=False)
+    tax_amount_inr: Mapped[float] = mapped_column(Float, default=0.0)
+    discount_inr: Mapped[float] = mapped_column(Float, default=0.0)
+    other_charges_inr: Mapped[float] = mapped_column(Float, default=0.0)
     total_amount_inr: Mapped[float] = mapped_column(Float, nullable=False)
+    due_date: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    file_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    is_duplicate: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[str] = mapped_column(String(32), default="issued")  # issued | disputed | settled | credit_issued
+    order_status: Mapped[str] = mapped_column(String(32), default="confirmed")
+    grn_status: Mapped[str] = mapped_column(String(32), default="pending")  # received | partial | damaged | wrong_product | pending
+    payment_status: Mapped[str] = mapped_column(String(32), default="UNPAID")  # UNPAID | PARTIALLY_PAID | PAID | OVERPAID
     pdf_path: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -159,18 +192,88 @@ class DeliveryRecord(Base):
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class PaymentEvidence(Base):
+    """Original uploaded payment receipt or bank statement evidence + extraction metadata."""
+
+    __tablename__ = "payment_evidence"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    file_path: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+    file_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    source_format: Mapped[str] = mapped_column(String(32), nullable=False)  # image | pdf | csv | xlsx | manual | chat
+    extracted_text: Mapped[str] = mapped_column(Text, default="")
+    extracted_fields: Mapped[dict] = mapped_column(JSON, default=dict)
+    missing_fields: Mapped[list] = mapped_column(JSON, default=list)
+    readability_score: Mapped[float] = mapped_column(Float, default=1.0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class PaymentTransaction(Base):
     __tablename__ = "payment_transactions"
 
     payment_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     invoice_number: Mapped[Optional[str]] = mapped_column(ForeignKey("invoices.invoice_number"), nullable=True)
     shop_id: Mapped[str] = mapped_column(ForeignKey("shop_profile.id"), nullable=False)
-    vendor_id: Mapped[str] = mapped_column(ForeignKey("vendors.id"), nullable=False)
+    vendor_id: Mapped[Optional[str]] = mapped_column(ForeignKey("vendors.id"), nullable=True)
+    evidence_id: Mapped[Optional[int]] = mapped_column(ForeignKey("payment_evidence.id"), nullable=True)
     amount_inr: Mapped[float] = mapped_column(Float, nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), default="INR")
     method: Mapped[str] = mapped_column(String(32), default="UPI")
     utr_reference: Mapped[str] = mapped_column(String(64), nullable=False)
-    status: Mapped[str] = mapped_column(String(32), default="completed")  # completed | on_hold | refunded
+    payment_ref: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    payer_name: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    payee_name: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    beneficiary_account_masked: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    provider_bank: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    source_type: Mapped[str] = mapped_column(String(32), default="receipt_upload")
+    # receipt_upload | bank_statement | manual_entry | whatsapp_claim | seeded
+    evidence_verified: Mapped[bool] = mapped_column(Boolean, default=True)
+    status: Mapped[str] = mapped_column(String(32), default="successful")
+    # successful | completed | pending | failed | reversed | duplicate | on_hold | refunded
+    is_duplicate: Mapped[bool] = mapped_column(Boolean, default=False)
+    dedupe_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    raw_metadata: Mapped[dict] = mapped_column(JSON, default=dict)
     paid_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    allocations: Mapped[list["PaymentAllocation"]] = relationship(
+        back_populates="payment", cascade="all, delete-orphan"
+    )
+
+
+class PaymentAllocation(Base):
+    """Many-to-many allocation linking payments to invoices (supports 1->many and many->1)."""
+
+    __tablename__ = "payment_allocations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    payment_id: Mapped[str] = mapped_column(ForeignKey("payment_transactions.payment_id"), nullable=False)
+    invoice_number: Mapped[str] = mapped_column(ForeignKey("invoices.invoice_number"), nullable=False)
+    allocated_amount_inr: Mapped[float] = mapped_column(Float, nullable=False)
+    match_confidence: Mapped[float] = mapped_column(Float, default=1.0)
+    match_method: Mapped[str] = mapped_column(String(64), default="explicit_ref")
+    status: Mapped[str] = mapped_column(String(32), default="confirmed")
+    # confirmed | uncertain_pending_confirmation | rejected
+    confirmed_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    payment: Mapped["PaymentTransaction"] = relationship(back_populates="allocations")
+
+
+class PaymentAuditLog(Base):
+    """Immutable audit log for payment ingestion, allocations, confirmations, and corrections."""
+
+    __tablename__ = "payment_audit_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    entity_type: Mapped[str] = mapped_column(String(32), nullable=False)  # payment | allocation | statement | invoice
+    entity_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    actor: Mapped[str] = mapped_column(String(64), default="system")
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    details: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class SupplierAgreement(Base):
@@ -220,6 +323,10 @@ class Dispute(Base):
     supplier_message: Mapped[str] = mapped_column(Text, default="")
     clarification_question: Mapped[str] = mapped_column(Text, default="")
     verification_status: Mapped[str] = mapped_column(String(32), default="pending")
+    supplier_response: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    shopkeeper_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    follow_up_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolution_date: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
@@ -285,3 +392,76 @@ class AuditLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     dispute: Mapped["Dispute"] = relationship(back_populates="audit_logs")
+
+
+class Finding(Base):
+    """Structured proactive discrepancy / risk finding detected by the Intelligence Engine."""
+
+    __tablename__ = "findings"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(128), unique=True, index=True, nullable=False)
+    category: Mapped[str] = mapped_column(String(64), nullable=False)
+    severity: Mapped[str] = mapped_column(String(16), default="Medium")  # Critical | High | Medium | Low
+    priority_score: Mapped[int] = mapped_column(Integer, default=50)
+    priority_reason: Mapped[str] = mapped_column(Text, default="")
+
+    vendor_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    po_number: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    so_number: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    delivery_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    invoice_number: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    payment_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    dispute_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    expected_value: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    actual_value: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    financial_impact_inr: Mapped[float] = mapped_column(Float, default=0.0)
+    confidence_status: Mapped[str] = mapped_column(String(32), default="verified_mismatch")
+    # verified_mismatch | needs_verification | shopkeeper_reported | unverified_claim
+    evidence_refs: Mapped[list] = mapped_column(JSON, default=list)
+    recommended_action: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(32), default="open")
+    # open | in_review | disputed | resolved | dismissed
+    detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    history_entries: Mapped[list["FindingHistory"]] = relationship(
+        back_populates="finding", cascade="all, delete-orphan"
+    )
+
+
+class FindingHistory(Base):
+    """Immutable history of finding detections, reassessments, shopkeeper contradictions, and status updates."""
+
+    __tablename__ = "finding_history"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    finding_id: Mapped[str] = mapped_column(ForeignKey("findings.id"), nullable=False)
+    actor: Mapped[str] = mapped_column(String(64), default="intelligence_engine")
+    event_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    # detected | reassessed | shopkeeper_context | status_change | auto_resolved
+    previous_state: Mapped[dict] = mapped_column(JSON, default=dict)
+    new_state: Mapped[dict] = mapped_column(JSON, default=dict)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    finding: Mapped["Finding"] = relationship(back_populates="history_entries")
+
+
+class ScanRun(Base):
+    """Tracks automated, upload-triggered, and scheduled reconciliation intelligence scans."""
+
+    __tablename__ = "scan_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    trigger: Mapped[str] = mapped_column(String(32), default="manual")
+    status: Mapped[str] = mapped_column(String(32), default="completed")
+    findings_created: Mapped[int] = mapped_column(Integer, default=0)
+    findings_updated: Mapped[int] = mapped_column(Integer, default=0)
+    findings_resolved: Mapped[int] = mapped_column(Integer, default=0)
+    summary: Mapped[dict] = mapped_column(JSON, default=dict)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

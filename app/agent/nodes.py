@@ -229,6 +229,8 @@ def match_records_node(state: AgentState) -> AgentState:
                     "method": p.method,
                     "utr_reference": p.utr_reference,
                     "status": p.status,
+                    "evidence_verified": p.evidence_verified,
+                    "is_duplicate": p.is_duplicate,
                 }
                 for p in payments
             ],
@@ -413,7 +415,11 @@ def investigate_node(state: AgentState) -> AgentState:
     po_total = po["total_amount_inr"] if po else invoice_total
 
     delivered_qty_db = sum(d["delivered_qty"] for d in deliveries) if deliveries else None
-    paid_total = sum(p["amount_inr"] for p in payments if p.get("status") != "refunded")
+    paid_total = sum(
+        p["amount_inr"]
+        for p in payments
+        if p.get("status") in ("completed", "successful") and p.get("evidence_verified", True)
+    )
 
     prior_buyer_claims: list[dict] = []
     prior_supplier_claims: list[dict] = []

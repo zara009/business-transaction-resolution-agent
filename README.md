@@ -17,11 +17,20 @@ Every core pipeline stage integrates real **Superlinked Inference Engine (SIE)**
 
 | SIE Primitive | Endpoint / SDK Call | Model Used | Where Called in Code | Purpose |
 |---|---|---|---|---|
-| `extract()` | `POST /v1/extract/urchade%2Fgliner_multi-v2.1` | `urchade/gliner_multi-v2.1` | [app/sie/extractor.py](app/sie/extractor.py) (`extract_transaction_entities`) | Zero-shot multilingual entity extraction (party names, product mentions, refs) from messy WhatsApp, OCR, and PDF text |
+| `extract()` | `POST /v1/extract/fastino%2Fgliner2-large-v1` | `fastino/gliner2-large-v1` | [app/sie/extractor.py](app/sie/extractor.py) (`extract_transaction_entities`) | Zero-shot entity extraction (vendors, stores, products, invoice IDs) from messy WhatsApp, OCR, and PDF text |
 | `extract()` (Decide) | `POST /v1/extract/fastino%2FGLiNER2.5-Decide` | `fastino/GLiNER2.5-Decide` | [app/sie/sie_client.py](app/sie/sie_client.py) (`classify_dispute`) via [app/sie/extractor.py](app/sie/extractor.py) | Zero-shot dispute classification across 8 B2B dispute categories |
 | `encode()` | `POST /v1/encode/BAAI%2Fbge-m3` | `BAAI/bge-m3` | [app/sie/matcher.py](app/sie/matcher.py) (`match_product`) | Multilingual dense embeddings for matching messy/Tamil product names (`"Magi family pak"`, `"மேகி"`) to canonical SKUs |
-| `score()` | `POST /v1/score/BAAI%2Fbge-reranker-v2-m3` | `BAAI/bge-reranker-v2-m3` | [app/sie/matcher.py](app/sie/matcher.py) (`match_product`) | Cross-encoder reranking of product catalogue aliases for calibrated confidence scoring |
-| `extract()` (Guard) | `POST /v1/extract/fastino%2FGLiNER2.5-Decide` | `fastino/GLiNER2.5-Decide` | [app/agent/nodes.py](app/agent/nodes.py) (`communicate_node` -> `sie_client.guard_message`) | Safety & tone guard checking every outgoing buyer/supplier message before dispatch |
+| `score()` | `POST /v1/score/tencent%2FR3-rerank-0.6b` | `tencent/R3-rerank-0.6b` | [app/sie/matcher.py](app/sie/matcher.py) (`match_product`) | Cross-encoder reranking across English, Tamil, and Tanglish catalogue aliases |
+| `extract()` (Guard) | `POST /v1/extract/fastino%2Fgliguard-LLMGuardrails-300M` | `fastino/gliguard-LLMGuardrails-300M` | [app/agent/nodes.py](app/agent/nodes.py) (`communicate_node` -> `sie_client.guard_message`) | Dedicated guardrail model checking every outgoing buyer/supplier message before dispatch |
+| `/v1/audio/transcriptions` | `POST /v1/audio/transcriptions` | `openai/whisper-large-v3-turbo` | [app/sie/audio.py](app/sie/audio.py) (`transcribe_audio`) | Tamil & English voice note transcription for live audio uploads |
+| `/v1/chat/completions` (Vision) | `POST /v1/chat/completions` | `Qwen/Qwen3.5-4B` | [app/sie/ocr.py](app/sie/ocr.py) (`extract_text_from_image`) | Handwritten & printed delivery slip OCR transcription after sharpness/readability check |
+
+### Measured SIE Model Selection Benchmark (Live on SIE Serverless)
+Tested on 4 messy Tamil/Tanglish/English product queries (`"Magi family pak"`, `"மேகி பாக்ஸ்"`, `"Ashirvad atta"`, `"Tata uppu carton"`):
+- **Embeddings (`encode`):** `BAAI/bge-m3` (**4/4**, Tamil margin `0.186`, `1.59s`) and `Snowflake/snowflake-arctic-embed-l-v2.0` (**4/4**, `1.51s`) beat `Qwen/Qwen3-Embedding-4B` (**3/4**, missed Tamil). Selected **`BAAI/bge-m3`**.
+- **Reranking (`score`):** `tencent/R3-rerank-0.6b` (**4/4**, balanced margins `[0.629, 0.151, 0.555, 0.363]`) vs `Qwen/Qwen3-Reranker-4B` (**4/4**, `[0.991, 0.912, 0.993, 0.011]`) vs `Qwen/Qwen3-Reranker-0.6B` (**4/4**, `[0.999, 0.059, 0.998, 0.712]`). Selected **`tencent/R3-rerank-0.6b`** for consistent Tamil + Tanglish + English separation.
+- **Extraction (`extract`):** `fastino/gliner2-large-v1` (`2.46s`, `1.0` precision on both vendor & buyer + SKU + invoice without false-positive on Tamil greeting `"வணக்கம்"`) beat `fastino/gliner2-base-v1` (`7.49s`) and `urchade/gliner_multi-v2.1`.
+- **Guardrail:** `fastino/gliguard-LLMGuardrails-300M` scored `1.0` on safe messages and flagged accusatory/unauthorized transfer messages.
 
 *Local Fallback Resilience:* When `SIE_API_KEY` is not set or a local `sie-server` is offline, the agent seamlessly falls back to local `RapidFuzz` + character n-gram TF-IDF + Tamil domain glossing + local policy guard so the app remains runnable offline on a CPU laptop.
 
