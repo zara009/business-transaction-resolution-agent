@@ -148,6 +148,37 @@ def match_records_node(state: AgentState) -> AgentState:
                     "method": prod_m.method,
                 }
 
+        # Match every product the speaker mentioned (SIE encode + score), deduplicated by SKU
+        products_matched: list[dict[str, Any]] = []
+        for raw_name in entities.get("products_mentioned") or []:
+            pm_any = match_product(db, raw_name)
+            if pm_any and pm_any.confidence >= settings.match_clarify_threshold and not any(
+                p["sku"] == pm_any.sku for p in products_matched
+            ):
+                products_matched.append(
+                    {
+                        "raw": raw_name,
+                        "sku": pm_any.sku,
+                        "canonical_name": pm_any.canonical_name,
+                        "confidence": pm_any.confidence,
+                        "method": pm_any.method,
+                    }
+                )
+
+        received_product_match = None
+        if entities.get("received_product_raw"):
+            rm = match_product(db, entities["received_product_raw"])
+            ordered_sku = product_match_obj["sku"] if product_match_obj else None
+            if rm and rm.confidence >= settings.match_clarify_threshold and rm.sku != ordered_sku:
+                received_product_match = {
+                    "raw": entities["received_product_raw"],
+                    "sku": rm.sku,
+                    "canonical_name": rm.canonical_name,
+                    "unit_price_inr": rm.unit_price_inr,
+                    "confidence": rm.confidence,
+                    "method": rm.method,
+                }
+
         inv_num = entities.get("invoice_number") or (existing_dispute.invoice_number if existing_dispute else None)
         po_num = entities.get("po_number") or (existing_dispute.po_number if existing_dispute else None)
         sku = (
@@ -331,6 +362,8 @@ def match_records_node(state: AgentState) -> AgentState:
         {
             "match_confidence": match_confidence,
             "product_match": product_match_obj,
+            "received_product_match": received_product_match,
+            "products_matched": products_matched,
             "party_match": party_match_obj,
             "routed_contact": routed_dict,
             "invoice_number": inv.invoice_number if linked.get("invoice") else None,
@@ -345,6 +378,8 @@ def match_records_node(state: AgentState) -> AgentState:
         "routed_contact": routed_dict,
         "party_match": party_match_obj,
         "product_match": product_match_obj,
+        "received_product_match": received_product_match,
+        "products_matched": products_matched,
         "match_confidence": match_confidence,
         "linked_records": linked_dict,
         "needs_clarification": needs_clarification,
@@ -503,7 +538,18 @@ def investigate_node(state: AgentState) -> AgentState:
         category = "wrong_product"
         shortage_qty = float(invoiced_qty or ordered_qty or 1.0)
         financial_impact = round(invoice_total, 2)
-        details_list.append("Delivered item does not match ordered/invoiced product SKU.")
+        ordered_name = (state.get("product_match") or {}).get("canonical_name") or (
+            inv.get("raw_product_name") if inv else None
+        )
+        received = state.get("received_product_match") or {}
+        received_name = received.get("canonical_name") or entities.get("received_product_raw")
+        if not received_name and inv:
+            wrong_deliv = next((d for d in deliveries if d["product_sku"] != inv["product_sku"]), None)
+            received_name = wrong_deliv["raw_product_name"] if wrong_deliv else None
+        if ordered_name and received_name:
+            details_list.append(f"Ordered {ordered_name}, but received {received_name} instead.")
+        else:
+            details_list.append("Delivered item does not match ordered/invoiced product SKU.")
     elif inv and not deliveries and claim_hint == "missing_delivery":
         category = "missing_delivery"
         shortage_qty = float(invoiced_qty or 0.0)
@@ -578,7 +624,15 @@ def investigate_node(state: AgentState) -> AgentState:
         "buyer_asserted_delivered": buyer_delivered,
         "supplier_asserted_delivered": supplier_delivered,
         "summary_points": details_list,
+        "products_mentioned": [p["canonical_name"] for p in (state.get("products_matched") or [])],
     }
+    if category == "wrong_product":
+        findings["ordered_product"] = (state.get("product_match") or {}).get("canonical_name") or (
+            inv.get("raw_product_name") if inv else None
+        )
+        findings["received_product"] = (state.get("received_product_match") or {}).get(
+            "canonical_name"
+        ) or entities.get("received_product_raw")
 
     events = _audit(
         state,
@@ -683,6 +737,23 @@ def propose_resolution_node(state: AgentState) -> AgentState:
             "summary": (
                 f"Duplicate payment of INR {impact:.2f} on {inv.get('invoice_number')} placed on hold{routed_label}. "
                 f"Approve refund initiation for {dup_payment_id}."
+            ),
+        }
+    elif category == "wrong_product" and findings.get("ordered_product") and findings.get("received_product"):
+        status = "AWAITING_APPROVAL"
+        proposal = {
+            "action_type": "replacement_order",
+            "alternative_action_type": "credit_note",
+            "amount_inr": impact,
+            "requires_approval": True,
+            "invoice_number": inv.get("invoice_number"),
+            "product_sku": product.get("sku"),
+            "received_product_sku": (state.get("received_product_match") or {}).get("sku"),
+            "qty": shortage_qty,
+            "summary": (
+                f"Wrong product on {inv.get('invoice_number')}: ordered {findings['ordered_product']}, "
+                f"received {findings['received_product']} ({shortage_qty:g} units, INR {impact:.2f}){routed_label}. "
+                "Requires human approval to schedule a Replacement Order (pickup of wrong items) or issue a Credit Note."
             ),
         }
     elif category in ("quantity_mismatch", "damaged_goods", "wrong_product", "missing_delivery"):

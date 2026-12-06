@@ -679,7 +679,7 @@ def handle_assistant_message(
                     {
                         "role": "system",
                         "content": (
-                            "You are VyaparLedger AI Business Assistant. Answer the shopkeeper's question strictly using ONLY the verified database facts provided. "
+                            "You are TrustFlow AI Business Assistant. Answer the shopkeeper's question strictly using ONLY the verified database facts provided. "
                             "Never change numbers or invent records. Highlight any price variance, GRN pending/shortage gap, or payment mismatch clearly."
                         ),
                     },

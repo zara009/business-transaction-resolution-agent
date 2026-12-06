@@ -9,6 +9,8 @@ from app.agent.graph import process_approval, submit_dispute_input
 from app.db.seed import seed_database
 from app.sie.sie_client import sie_client
 from app.web.server import app as flask_app
+
+flask_app.config["LOGIN_DISABLED"] = True  # tests call the API directly, without the demo login
 from sample_data.generate_fixtures import generate_all_fixtures
 
 

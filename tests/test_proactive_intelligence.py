@@ -27,6 +27,8 @@ from app.intelligence.scanner import (
 from app.payments.reconciler import allocate_payment_explicit, record_manual_payment
 from app.web.server import app as flask_app
 
+flask_app.config["LOGIN_DISABLED"] = True  # tests call the API directly, without the demo login
+
 
 class TestProactiveIntelligence(unittest.TestCase):
     def setUp(self) -> None:

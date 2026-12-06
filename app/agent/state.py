@@ -32,6 +32,8 @@ class AgentState(TypedDict, total=False):
     # Record matching outputs
     party_match: Optional[dict[str, Any]]
     product_match: Optional[dict[str, Any]]
+    received_product_match: Optional[dict[str, Any]]
+    products_matched: list[dict[str, Any]]
     match_confidence: float
     linked_records: dict[str, Any]
 

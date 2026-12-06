@@ -22,6 +22,8 @@ from app.payments.reconciler import (
     record_manual_payment,
 )
 from app.web.server import app as flask_app
+
+flask_app.config["LOGIN_DISABLED"] = True  # tests call the API directly, without the demo login
 from sample_data.generate_fixtures import generate_all_fixtures
 
 

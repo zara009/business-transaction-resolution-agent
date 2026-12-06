@@ -7,7 +7,7 @@ Superlinked has permission to republish this project as an example.
 
 ---
 
-# Business Transaction Resolution Agent (Infer-a-Thon 2026 · Track 1)
+# TrustFlow AI: Business Transaction Resolution Agent (Infer-a-Thon 2026 · Track 1)
 
 Two-sided, multilingual (**Tamil & English**) agentic AI platform built with **Superlinked Inference Engine (SIE)**, **LangGraph**, **LangChain**, **SQLAlchemy (SQLite)**, **RapidOCR (ONNX)**, **PyMuPDF**, and **Flask**.
 
@@ -65,7 +65,15 @@ ollama pull qwen2.5:3b
 ```powershell
 python run.py serve
 ```
-Open `http://127.0.0.1:5000` to run all 5 hackathon scenarios (`Case 1`–`Case 5`), inspect structured JSON outputs, approve/reject resolutions, or upload your own PDFs, images, and Tamil/English messages.
+Open `http://127.0.0.1:5000` and sign in with the demo account:
+
+| Username | Password |
+|---|---|
+| `karthick` | `test` |
+
+The sign-in page shows these credentials and has a **Use demo** button. Use **Sign out** in the top bar to end the session. Phone numbers, city and GSTIN values are masked in every API response, so the demo shows no personal details. Override the credentials with `DEMO_USERNAME` / `DEMO_PASSWORD` in `.env`.
+
+Then run all 5 hackathon scenarios (`Case 1`–`Case 5`), inspect structured JSON outputs, approve/reject resolutions, or upload your own PDFs, images, and Tamil/English messages.
 
 ### 3. Run the 5-Scenario CLI Demo & Automated Tests
 ```powershell

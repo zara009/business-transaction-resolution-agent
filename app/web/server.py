@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import hmac
+import json
+import os
+import re
+import secrets
 import uuid
 from pathlib import Path
+from urllib.parse import urlparse
 
-from flask import Flask, jsonify, render_template, request, send_from_directory
+from flask import Flask, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 from flask_cors import CORS
 from werkzeug.utils import secure_filename
 
@@ -35,9 +41,124 @@ from sample_data.generate_fixtures import generate_all_fixtures
 
 app = Flask(__name__, template_folder="templates")
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16 MB upload cap
+# Session signing key: set FLASK_SECRET_KEY in .env to keep logins across restarts.
+app.secret_key = os.getenv("FLASK_SECRET_KEY") or secrets.token_hex(32)
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+# Set LOGIN_DISABLED=True (e.g. in automated tests) to bypass the demo login gate.
+app.config["LOGIN_DISABLED"] = os.getenv("TRUSTFLOW_REQUIRE_LOGIN", "1") == "0"
 CORS(app)
 app.register_blueprint(payments_bp)
 app.register_blueprint(intelligence_bp)
+
+# Demo credentials (hackathon judges). Override with DEMO_USERNAME / DEMO_PASSWORD in .env.
+DEMO_USERNAME = os.getenv("DEMO_USERNAME", "karthick")
+DEMO_PASSWORD = os.getenv("DEMO_PASSWORD", "test")
+
+_PUBLIC_PATHS = ("/login", "/logout", "/static/", "/favicon.ico")
+
+
+def _safe_next_url(raw: str | None) -> str:
+    """Only allow same-site relative redirects after login."""
+    if not raw:
+        return "/"
+    parsed = urlparse(raw)
+    if parsed.scheme or parsed.netloc or not raw.startswith("/") or raw.startswith("//"):
+        return "/"
+    return raw
+
+
+@app.before_request
+def _require_login():
+    if app.config.get("LOGIN_DISABLED") or session.get("user"):
+        return None
+    if request.path in _PUBLIC_PATHS or request.path.startswith("/static/"):
+        return None
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "authentication_required"}), 401
+    return redirect(url_for("login", next=request.full_path.rstrip("?")))
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if session.get("user"):
+        return redirect("/")
+    error = None
+    username = ""
+    if request.method == "POST":
+        username = (request.form.get("username") or "").strip()
+        password = request.form.get("password") or ""
+        user_ok = hmac.compare_digest(username.lower().encode(), DEMO_USERNAME.lower().encode())
+        pass_ok = hmac.compare_digest(password.encode(), DEMO_PASSWORD.encode())
+        if user_ok and pass_ok:
+            session.clear()
+            session["user"] = DEMO_USERNAME
+            return redirect(_safe_next_url(request.args.get("next")))
+        error = "Incorrect username or password."
+    return render_template(
+        "login.html",
+        error=error,
+        username=username,
+        demo_username=DEMO_USERNAME,
+        demo_password=DEMO_PASSWORD,
+    ), (401 if error else 200)
+
+
+@app.route("/logout", methods=["GET", "POST"])
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
+
+# --- Privacy masking for demos: never expose phone numbers, city or GSTIN in API responses ---
+_PHONE_KEYS = {"phone", "recipient_phone"}
+_HIDDEN_KEYS = {"city"}
+_GSTIN_KEYS = {"gstin"}
+
+
+def _mask_phone(value: str) -> str:
+    digits = re.sub(r"\D", "", value or "")
+    if len(digits) < 4:
+        return "Hidden"
+    prefix = "+91-" if value.strip().startswith("+91") else ""
+    return f"{prefix}XXXXX-XXX{digits[-2:]}"
+
+
+def _mask_gstin(value: str) -> str:
+    v = (value or "").strip()
+    return f"{v[:2]}XXXXXXXXXX{v[-3:]}" if len(v) >= 6 else ("Hidden" if v else v)
+
+
+def _redact(obj):
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            if k in _PHONE_KEYS and isinstance(v, str):
+                out[k] = _mask_phone(v)
+            elif k in _HIDDEN_KEYS and isinstance(v, str):
+                out[k] = ""
+            elif k in _GSTIN_KEYS and isinstance(v, str):
+                out[k] = _mask_gstin(v)
+            else:
+                out[k] = _redact(v)
+        return out
+    if isinstance(obj, list):
+        return [_redact(x) for x in obj]
+    if isinstance(obj, str) and "Chennai" in obj:
+        return obj.replace(", Chennai", "").replace(" Chennai", "").replace("Chennai", "")
+    return obj
+
+
+@app.after_request
+def _apply_privacy_mask(response):
+    if response.mimetype == "application/json" and request.path.startswith("/api/") and not response.direct_passthrough:
+        try:
+            payload = response.get_json(silent=True)
+            if payload is not None:
+                response.set_data(json.dumps(_redact(payload), ensure_ascii=False))
+        except Exception:
+            pass
+    return response
 
 
 def _resolve_allowed_file(raw_path: str | None) -> str | None:
@@ -174,7 +295,7 @@ def vendors_endpoint():
                 id=vendor_id,
                 name=name,
                 category=data.get("category", "General Wholesale"),
-                city=data.get("city", "Chennai"),
+                city=data.get("city", ""),
                 gstin=data.get("gstin") or None,
                 default_language=data.get("default_language", "en"),
             )

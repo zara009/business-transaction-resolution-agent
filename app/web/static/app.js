@@ -1,4 +1,14 @@
-/* VyaparLedger AI — Enterprise B2B Transaction Intelligence Platform */
+/* TrustFlow AI — Enterprise B2B Transaction Intelligence Platform */
+/* Session guard: if the login session expires, send the user back to the sign-in page. */
+(function () {
+  const nativeFetch = window.fetch.bind(window);
+  window.fetch = async (...args) => {
+    const res = await nativeFetch(...args);
+    if (res.status === 401) { window.location.href = '/login'; }
+    return res;
+  };
+})();
+const joinMeta = (...parts) => parts.filter(x => x && String(x).trim()).join(' · ');
 
 const PAGE_META = {
   overview: { group: 'Workspace', title: 'Business Overview' },
@@ -218,7 +228,7 @@ function updateChromeMetadata() {
     document.getElementById('user-name').textContent = shop.owner_name || 'Shopkeeper';
     document.getElementById('user-shop').textContent = shop.shop_name || 'Business';
     document.getElementById('user-avatar').textContent = (shop.owner_name || 'S').charAt(0).toUpperCase();
-    document.getElementById('brand-shop-sub').textContent = `${shop.shop_name} · ${shop.city || 'B2B'}`;
+    document.getElementById('brand-shop-sub').textContent = joinMeta(shop.shop_name, shop.city) || 'B2B Suite';
   }
 
   const openDisputes = state.disputes.filter(d => d.status !== 'RESOLVED');
@@ -413,7 +423,7 @@ document.getElementById('global-search').addEventListener('input', (e) => {
   });
   (state.records.vendors || []).forEach(v => {
     if (`${v.name} ${v.category} ${v.city}`.toLowerCase().includes(q)) {
-      results.push({ type: 'Vendor', title: v.name, sub: `${v.category} · ${v.city}`, action: `openVendor('${v.id}')` });
+      results.push({ type: 'Vendor', title: v.name, sub: joinMeta(v.category, v.city), action: `openVendor('${v.id}')` });
     }
   });
   state.disputes.forEach(d => {
@@ -1668,7 +1678,7 @@ function renderVendorsPage(host) {
               ${vendorStats.map(v => `
                 <tr class="clickable ${selected && selected.id === v.id ? 'selected' : ''}"
                     onclick="state.selectedVendorId='${esc(v.id)}'; setAiContext({label:'Vendor ${esc(v.name)}', vendor_id:'${esc(v.id)}'}); renderCurrentPage();">
-                  <td><strong>${esc(v.name)}</strong><div style="font-size:11px;color:var(--text-muted);">${esc(v.category)} · ${esc(v.city)}</div></td>
+                  <td><strong>${esc(v.name)}</strong><div style="font-size:11px;color:var(--text-muted);">${esc(joinMeta(v.category, v.city))}</div></td>
                   <td class="tnum">${(v.contacts || []).length}</td>
                   <td class="tnum">${v.txnCount}</td>
                   <td class="tnum">${fmtInr(v.totalPurchase)}</td>
@@ -1685,7 +1695,7 @@ function renderVendorsPage(host) {
         ${selected ? `
           <div class="card">
             <div class="card-header">
-              <div><div class="card-title">${esc(selected.name)}</div><div class="card-sub">${esc(selected.category)} · ${esc(selected.city)} · Lang: ${esc((selected.default_language || 'en').toUpperCase())}</div></div>
+              <div><div class="card-title">${esc(selected.name)}</div><div class="card-sub">${esc(joinMeta(selected.category, selected.city))} · Lang: ${esc((selected.default_language || 'en').toUpperCase())}</div></div>
               <button class="btn btn-ai btn-sm" onclick="askAiWithContext({label:'Vendor ${esc(selected.name)}', vendor_id:'${esc(selected.id)}'})">Ask AI</button>
             </div>
             <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px;">
@@ -1929,8 +1939,6 @@ function renderSettingsPage(host) {
         <form onsubmit="saveShopProfile(event)" class="form-grid" style="grid-template-columns:1fr 1fr;">
           <div class="field"><label>Business Name</label><input type="text" id="sp_name" value="${esc(shop.shop_name || '')}" required /></div>
           <div class="field"><label>Owner Name</label><input type="text" id="sp_owner" value="${esc(shop.owner_name || '')}" required /></div>
-          <div class="field"><label>Phone</label><input type="text" id="sp_phone" value="${esc(shop.phone || '')}" /></div>
-          <div class="field"><label>City</label><input type="text" id="sp_city" value="${esc(shop.city || '')}" /></div>
           <div class="field"><label>Default Language</label><select id="sp_lang"><option value="en" ${shop.preferred_language === 'en' ? 'selected' : ''}>English</option><option value="ta" ${shop.preferred_language === 'ta' ? 'selected' : ''}>Tamil</option></select></div>
           <div style="grid-column:1 / -1;"><button class="btn btn-primary" type="submit">Save Profile</button></div>
         </form>
@@ -1974,7 +1982,7 @@ function openAiPanel() {
       mode: 'business',
       isGreeting: true,
       time: nowTimeStr(),
-      answer: 'Hello! I am **VyaparLedger AI Copilot**.\n\nAsk about your orders, invoices, payments, or discrepancies — attach a receipt, handwritten slip, or Tamil/English voice note — or ask general B2B accounting questions. I will automatically use the right context.',
+      answer: 'Hello! I am **TrustFlow AI Copilot**.\n\nAsk about your orders, invoices, payments, or discrepancies — attach a receipt, handwritten slip, or Tamil/English voice note — or ask general B2B accounting questions. I will automatically use the right context.',
       suggested_actions: [
         { label: 'Summarize Workspace', type: 'prompt', prompt: 'Give me an overview of my open payments and disputes.' },
         { label: 'Challenge an AI Decision', type: 'prompt', prompt: 'Your system says everything is correct, but the supplier delivered two damaged units. I cannot accept this.' },
@@ -2410,7 +2418,7 @@ function openAddVendorModal() {
       <div class="field"><label>Primary Contact</label><input type="text" id="nv_cname" required placeholder="Ramesh" /></div>
       <div class="field"><label>Role</label><select id="nv_role"><option value="supply">Supply</option><option value="accounts">Accounts</option><option value="sales">Sales</option></select></div>
       <div class="field"><label>Language</label><select id="nv_lang"><option value="en">English</option><option value="ta">Tamil</option></select></div>
-      <div class="field"><label>Phone</label><input type="text" id="nv_phone" value="+91-98765-43210" /></div>
+      <div class="field"><label>Phone</label><input type="text" id="nv_phone" value="" placeholder="+91-XXXXX-XXXXX" /></div>
       <div style="grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px;">
         <button class="btn btn-secondary" type="button" onclick="closeModal()">Cancel</button>
         <button class="btn btn-primary" type="submit">Create Vendor</button>
@@ -2573,8 +2581,6 @@ async function saveShopProfile(ev) {
     body: JSON.stringify({
       shop_name: document.getElementById('sp_name').value,
       owner_name: document.getElementById('sp_owner').value,
-      phone: document.getElementById('sp_phone').value,
-      city: document.getElementById('sp_city').value,
       preferred_language: document.getElementById('sp_lang').value,
     }),
   });
